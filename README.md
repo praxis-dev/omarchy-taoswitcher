@@ -14,7 +14,7 @@ in Hyprland, and knows 46 languages.
   again (the list is `~/.config/taoswitcher/exceptions`, one word per line).
 - **Both Shift keys together, or Pause**, turn the word being typed, or the one
   just finished, into the next layout by hand.
-- A bar icon turns it on and off. It is dim while off.
+- A bar icon, the yin and yang mark, turns it on and off. It is dim while off.
 
 ## Install
 

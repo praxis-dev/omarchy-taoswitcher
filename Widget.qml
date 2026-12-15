@@ -129,7 +129,16 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: "\u{F05CA}"
+    iconComponent: Component {
+      Item {
+        TaoIcon {
+          x: (parent.width - width) / 2
+          y: (parent.height - height) / 2
+          iconSize: button.iconSize
+          color: button.active && button.useActiveColor ? button.activeColor : button.foreground
+        }
+      }
+    }
     dimmed: !root.working
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) root.setActive(!root.active)
@@ -180,12 +189,9 @@ Panel {
             fontFamily: root.fontFamily
             iconOpacity: root.working ? 1.0 : 0.5
             iconComponent: Component {
-              Text {
-                textFormat: Text.PlainText
-                text: "\u{F05CA}"
+              TaoIcon {
+                iconSize: Style.font.display
                 color: hero.foreground
-                font.family: hero.fontFamily
-                font.pixelSize: Style.font.display
               }
             }
 
