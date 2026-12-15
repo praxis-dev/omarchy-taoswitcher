@@ -1,0 +1,136 @@
+#!/usr/bin/python3
+"""Prints, as a Lua table, what every typing key gives in each keyboard layout.
+
+    taoswitcher-keymap <layouts> [variants] [options] [model] [rules]
+
+The arguments are the XKB names Hyprland reports for a keyboard, e.g.
+"us,ru" ",". For each layout and each key the table holds up to four levels
+(plain, Shift, AltGr, Shift+AltGr), each as {character, lowercase, is a letter}.
+A dead key (an accent typed before its letter) has a fourth field, true, and
+its character is the combining accent; `compose` lists, per layout, the letter
+each accent and letter make together. The table also names the keys that are
+modifiers, and Space, Enter, Tab, Backspace and Pause.
+"""
+import ctypes
+import ctypes.util
+import sys
+import unicodedata
+
+
+class RuleNames(ctypes.Structure):
+  _fields_ = [(name, ctypes.c_char_p) for name in ("rules", "model", "layout", "variant", "options")]
+
+
+MODIFIERS = {
+  "Shift_L": "shift", "Shift_R": "shift",
+  "Control_L": "ctrl", "Control_R": "ctrl",
+  "Alt_L": "alt", "Alt_R": "alt", "Meta_L": "alt", "Meta_R": "alt",
+  "Super_L": "super", "Super_R": "super", "Hyper_L": "super", "Hyper_R": "super",
+  "ISO_Level3_Shift": "level3", "ISO_Level5_Shift": "alt",
+  "Caps_Lock": "caps", "Multi_key": "compose", "Num_Lock": "ignore",
+  "ISO_Next_Group": "ignore", "ISO_Prev_Group": "ignore", "ISO_First_Group": "ignore", "ISO_Last_Group": "ignore",
+}
+SPECIAL = {"space": "space", "Return": "enter", "KP_Enter": "enter", "Tab": "tab", "ISO_Left_Tab": "tab",
+           "BackSpace": "backspace", "Pause": "convert"}
+DEAD = {"grave": 0x300, "acute": 0x301, "circumflex": 0x302, "tilde": 0x303, "macron": 0x304, "breve": 0x306,
+        "abovedot": 0x307, "diaeresis": 0x308, "hook": 0x309, "abovering": 0x30A, "doubleacute": 0x30B,
+        "caron": 0x30C, "horn": 0x31B, "belowdot": 0x323, "cedilla": 0x327, "ogonek": 0x328, "iota": 0x345}
+
+
+def lua_string(text):
+  return '"' + "".join("\\" + str(byte) if byte < 32 or byte in (34, 92) or byte > 126 else chr(byte)
+                       for byte in text.encode()) + '"'
+
+
+def is_letter(char):
+  return unicodedata.category(char)[0] in ("L", "M")
+
+
+def main(argv):
+  layouts, variants, options, model, rules = (argv + [""] * 5)[:5]
+  xkb = ctypes.CDLL(ctypes.util.find_library("xkbcommon") or "libxkbcommon.so.0")
+  xkb.xkb_context_new.restype = ctypes.c_void_p
+  xkb.xkb_keymap_new_from_names.restype = ctypes.c_void_p
+  xkb.xkb_keymap_new_from_names.argtypes = [ctypes.c_void_p, ctypes.POINTER(RuleNames), ctypes.c_int]
+  xkb.xkb_keymap_num_layouts.argtypes = [ctypes.c_void_p]
+  xkb.xkb_keymap_num_levels_for_key.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+  xkb.xkb_keymap_key_get_syms_by_level.argtypes = [
+    ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.POINTER(ctypes.c_uint32))]
+  xkb.xkb_keysym_to_utf32.restype = ctypes.c_uint32
+  xkb.xkb_keysym_to_utf32.argtypes = [ctypes.c_uint32]
+  xkb.xkb_keysym_get_name.argtypes = [ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t]
+
+  context = xkb.xkb_context_new(0)
+  names = RuleNames(*(value.encode() or None for value in (rules, model, layouts, variants, options)))
+  keymap = xkb.xkb_keymap_new_from_names(context, ctypes.byref(names), 0)
+  if not keymap:
+    sys.exit("taoswitcher-keymap: XKB does not know these layouts: " + layouts)
+
+  def symbol(code, group, level):
+    syms = ctypes.POINTER(ctypes.c_uint32)()
+    if xkb.xkb_keymap_key_get_syms_by_level(keymap, code, group, level, ctypes.byref(syms)) != 1:
+      return None, ""
+    name = ctypes.create_string_buffer(64)
+    xkb.xkb_keysym_get_name(syms[0], name, 64)
+    return syms[0], name.value.decode()
+
+  count = xkb.xkb_keymap_num_layouts(keymap)
+  modifiers, special, groups = {}, {}, [dict() for _ in range(count)]
+  for code in range(8, 256):
+    _, name = symbol(code, 0, 0)
+    if name in MODIFIERS:
+      modifiers[code] = MODIFIERS[name]
+      continue
+    if name in SPECIAL:
+      special[code] = SPECIAL[name]
+      continue
+    if name.startswith("KP_"):
+      continue
+    for group in range(count):
+      levels = []
+      for level in range(min(4, xkb.xkb_keymap_num_levels_for_key(keymap, code, group))):
+        sym, sym_name = symbol(code, group, level)
+        char = chr(xkb.xkb_keysym_to_utf32(sym)) if sym else "\0"
+        if sym_name.startswith("dead_") and sym_name[5:] in DEAD:
+          accent = chr(DEAD[sym_name[5:]])
+          levels.append((accent, accent, True, True))
+        elif char < " " or char == "\x7f" or unicodedata.category(char) in ("Cc", "Cs", "Co", "Cn"):
+          levels.append(None)
+        else:
+          levels.append((char, char.lower() if len(char.lower()) == 1 else char, is_letter(char), False))
+      while levels and levels[-1] is None:
+        levels.pop()
+      if levels:
+        groups[group][code] = levels
+
+  listed = layouts.split(",")
+  out = ["return {", "  layouts = { " + ", ".join(lua_string(name) for name in listed) + " },",
+         "  variants = { " + ", ".join(lua_string(name) for name in (variants.split(",") + [""] * count)[:len(listed)]) + " },",
+         "  modifiers = { " + ", ".join("[%d] = %s" % (code, lua_string(kind)) for code, kind in sorted(modifiers.items())) + " },",
+         "  special = { " + ", ".join("[%d] = %s" % (code, lua_string(kind)) for code, kind in sorted(special.items())) + " },",
+         "  groups = {"]
+  for group in groups:
+    out.append("    {")
+    for code, levels in sorted(group.items()):
+      cells = ["false" if level is None else "{ %s, %s, %s%s }" % (
+        lua_string(level[0]), lua_string(level[1]), "true" if level[2] else "false", ", true" if level[3] else "")
+               for level in levels]
+      out.append("      [%d] = { %s }," % (code, ", ".join(cells)))
+    out.append("    },")
+  out += ["  },", "  compose = {"]
+  for group in groups:
+    cells = [level for levels in group.values() for level in levels if level]
+    made = {}
+    for accent in sorted({cell[0] for cell in cells if cell[3]}):
+      for cell in cells:
+        both = unicodedata.normalize("NFC", cell[0] + accent)
+        if not cell[3] and cell[2] and len(both) == 1:
+          made[accent + cell[0]] = (both, both.lower() if len(both.lower()) == 1 else both)
+    out.append("    { " + ", ".join("[%s] = { %s, %s }" % (lua_string(keys), lua_string(char), lua_string(low))
+                                    for keys, (char, low) in sorted(made.items())) + " },")
+  out += ["  },", "}"]
+  print("\n".join(out))
+
+
+if __name__ == "__main__":
+  main(sys.argv[1:])

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "praxis-dev.taoswitcher",
+  "name": "taoswitcher",
+  "version": "0.1.0",
+  "author": "Igor Chesnokov",
+  "license": "MIT",
+  "description": "Notices a word typed in the wrong keyboard layout, types it again in the right one and switches the layout, as Punto Switcher does. 46 languages.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Widget.qml"
+  },
+  "barWidget": {
+    "displayName": "taoswitcher",
+    "description": "Fixes words typed in the wrong keyboard layout. Click to turn it on or off.",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "enabled": true,
+      "instant": true,
+      "exclude": "keepassxc"
+    },
+    "schema": [
+      {
+        "key": "enabled",
+        "type": "boolean",
+        "label": "Fix words typed in the wrong layout",
+        "defaultValue": true
+      },
+      {
+        "key": "instant",
+        "type": "boolean",
+        "label": "Fix a word while it is typed, not only when it is finished",
+        "defaultValue": true
+      },
+      {
+        "key": "exclude",
+        "type": "string",
+        "label": "Apps left alone (parts of window classes, comma separated)",
+        "defaultValue": "keepassxc"
+      }
+    ]
+  }
+}

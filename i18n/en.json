@@ -1,0 +1,14 @@
+{
+  "title": "taoswitcher",
+  "state.on": "On",
+  "state.off": "Off",
+  "state.single": "The keyboard has one layout",
+  "state.failed": "Could not start",
+  "about": "A word typed in the wrong keyboard layout is typed again in the right one, and the layout is switched.",
+  "undo": "Backspace right after a fix takes it back, and that word is left alone from then on.",
+  "convert": "Both Shift keys together, or Pause, turn the last word into the other layout by hand.",
+  "layouts": "Layouts",
+  "language.none": "no dictionary, left alone",
+  "turnOn": "Turn on",
+  "turnOff": "Turn off"
+}

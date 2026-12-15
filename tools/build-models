@@ -1,0 +1,162 @@
+#!/usr/bin/python3
+"""Builds models/<language>.lua from public word frequency lists.
+
+    tools/build-models [language ...]      # all languages when none is named
+
+Source: https://github.com/hermitdave/FrequencyWords (OpenSubtitles 2018
+counts, CC BY-SA 4.0). The lists are downloaded once into tools/.cache.
+
+A model holds, for one language:
+  letters   its letters, most frequent first
+  words     its most frequent words, most frequent first, space separated
+  trigrams  three-letter sequences with a digit 1..9 for how common each is;
+            "^" marks the start of a word and "$" its end
+"""
+import collections
+import math
+import pathlib
+import sys
+import unicodedata
+import urllib.request
+
+HERE = pathlib.Path(__file__).resolve().parent
+CACHE = HERE / ".cache"
+MODELS = HERE.parent / "models"
+URL = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/{0}/{0}_{1}.txt"
+
+LANGUAGES = ("ar bg bn bs ca cs da de el en es et fa fi fr he hi hr hu hy is it ka kk lt lv mk nl no "
+             "pl pt ro ru sk sl sq sr sv ta te th tr uk ur vi").split()
+WORDS = 30000     # words kept for the dictionary
+SOURCE = 50000    # words read for the letter sequences
+MIN_COUNT = 3     # a word seen fewer times than this is noise
+
+# Shell commands and abbreviations people type all day; no subtitle has them.
+EXTRA = {"en": ("ls cd rm cp mv ssh git sudo grep sed awk cat curl wget npm npx pip mkdir chmod chown vim nvim nano "
+                "bash zsh fish tmux htop ps kill man echo diff find tar zip unzip make cmake gcc docker kubectl "
+                "pacman yay systemctl journalctl hyprctl python node lua json yaml html css http https www api url "
+                "sql ok btw lol imo afaik asap faq pdf usb wifi app ui ux os pc cpu gpu ram ssd dev ops repo "
+                "config admin login email github google youtube telegram linux arch ubuntu windows chrome").split()}
+
+SERBIAN = {"lj": "љ", "nj": "њ", "dž": "џ", "a": "а", "b": "б", "v": "в", "g": "г", "d": "д", "đ": "ђ", "e": "е",
+           "ž": "ж", "z": "з", "i": "и", "j": "ј", "k": "к", "l": "л", "m": "м", "n": "н", "o": "о", "p": "п",
+           "r": "р", "s": "с", "t": "т", "ć": "ћ", "u": "у", "f": "ф", "h": "х", "c": "ц", "č": "ч", "š": "ш"}
+
+
+def fetch(language):
+  CACHE.mkdir(exist_ok=True)
+  path = CACHE / (language + ".txt")
+  if not path.exists():
+    for size in ("50k", "full"):
+      try:
+        with urllib.request.urlopen(URL.format(language, size), timeout=60) as reply:
+          path.write_bytes(reply.read())
+        break
+      except Exception as error:  # the 50k file is missing for small languages
+        last = error
+    else:
+      raise SystemExit("cannot download %s: %s" % (language, last))
+  rows = []
+  for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[:200000]:
+    parts = line.split()
+    if len(parts) == 2 and parts[1].isdigit():
+      rows.append((unicodedata.normalize("NFC", parts[0]).lower(), int(parts[1])))
+  return rows
+
+
+def script(char):
+  if unicodedata.category(char)[0] == "M":
+    return None  # a combining mark belongs to the letter before it
+  try:
+    return unicodedata.name(char).split()[0]
+  except ValueError:
+    return "?"
+
+
+def clean(rows):
+  """Keeps words written only in the language's own script."""
+  tally = collections.Counter()
+  for word, count in rows[:2000]:
+    for char in word:
+      if unicodedata.category(char)[0] == "L":
+        tally[script(char)] += count
+  own = tally.most_common(1)[0][0]
+  kept, seen = [], set()
+  for word, count in rows:
+    if count < MIN_COUNT or word in seen or len(word) > 24:
+      continue
+    if all(unicodedata.category(char)[0] in "LM" and script(char) in (own, None) for char in word):
+      seen.add(word)
+      kept.append((word, count))
+  return own, kept
+
+
+def to_cyrillic(word):
+  out, i = [], 0
+  while i < len(word):
+    pair = word[i:i + 2]
+    if pair in SERBIAN:
+      out.append(SERBIAN[pair]); i += 2
+    elif word[i] in SERBIAN:
+      out.append(SERBIAN[word[i]]); i += 1
+    else:
+      return None
+  return "".join(out)
+
+
+def lua_string(text):
+  return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def build(language, rows, source):
+  rows = rows[:SOURCE]
+  ranked = [word for word, _ in rows[:WORDS]]
+  for extra in EXTRA.get(language, ()):
+    if extra not in ranked:
+      ranked.insert(min(len(ranked), 3000), extra)
+
+  letters, trigrams = collections.Counter(), collections.Counter()
+  for word, count in rows:
+    # Each word counts by the order of magnitude of its frequency, so that the
+    # sequences of rare words are still known, and those of noise are not.
+    weight = 1 + math.log10(count)
+    for char in word:
+      letters[char] += count
+    padded = "^" + word + "$"
+    for i in range(len(padded) - 2):
+      trigrams[padded[i:i + 3]] += weight
+  for extra in EXTRA.get(language, ()):
+    padded = "^" + extra + "$"
+    for i in range(len(padded) - 2):
+      trigrams[padded[i:i + 3]] += 3
+
+  total = sum(trigrams.values())
+  packed = []
+  for trigram, weight in sorted(trigrams.items()):
+    # 1 is a sequence seen about once in ten million, 9 one in a thousand or more.
+    level = max(1, min(9, int(round((math.log10(weight / total) + 7) * 2))))
+    packed.append(trigram + str(level))
+
+  MODELS.mkdir(exist_ok=True)
+  (MODELS / (language + ".lua")).write_text(
+    "-- Built by tools/build-models from %s. Data: CC BY-SA 4.0, see README.\n" % source
+    + "return {\n"
+    + "  language = %s,\n" % lua_string(language)
+    + "  letters = %s,\n" % lua_string("".join(char for char, _ in letters.most_common()))
+    + "  words = %s,\n" % lua_string(" ".join(ranked))
+    + "  trigrams = %s,\n" % lua_string("".join(packed))
+    + "}\n", encoding="utf-8")
+  return len(ranked), len(packed)
+
+
+def main(wanted):
+  for language in wanted or LANGUAGES:
+    own, rows = clean(fetch(language))
+    source = "FrequencyWords content/2018/" + language
+    print(language, own, *build(language, rows, source))
+    if language == "sr" and own == "LATIN":
+      cyrillic = [(to_cyrillic(word), count) for word, count in rows]
+      print("sr-cyrl", *build("sr-cyrl", [row for row in cyrillic if row[0]], source + ", transliterated"))
+
+
+if __name__ == "__main__":
+  main(sys.argv[1:])

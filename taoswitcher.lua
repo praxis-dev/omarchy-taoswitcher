@@ -1,0 +1,191 @@
+-- The half of taoswitcher that lives inside Hyprland. Hyprland is the one
+-- place that sees every key in every app, so bin/taoswitcher-load loads this
+-- file into Hyprland's Lua (hyprctl eval) when the plugin starts and after
+-- every config reload. Nothing in ~/.config is edited, and a reload removes it.
+--
+-- It hands each key to engine.lua, which decides. For a fix it starts
+-- bin/taoswitcher-fix, which switches the layout and types the word again.
+-- Typed text is kept in memory for the word being typed and no longer; the
+-- one thing written to disk is a word whose fix the user took back.
+
+local T = taoswitcher or {}
+taoswitcher = T
+
+local function quote(text)
+  return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
+end
+
+-- The keyboards that share the layout list taoswitcher was loaded for.
+local function keyboards()
+  local found = {}
+  for _, device in ipairs(hl.get_devices()) do
+    if device.type == "keyboard" and device.layout == T.layouts then
+      found[#found + 1] = device
+    end
+  end
+  return found
+end
+
+-- The layout that is on, counted from 1.
+function T.layout()
+  local index = 0
+  for _, device in ipairs(keyboards()) do
+    index = math.max(index, device.active_layout_index or 0)
+  end
+  return index + 1
+end
+
+function T.pointer()
+  local at = hl.get_cursor_pos()
+  return at and (math.floor(at.x) .. "," .. math.floor(at.y)) or ""
+end
+
+-- Carry out a fix the engine asked for.
+function T.act(action)
+  T.serial = (T.serial or 0) + 1
+  T.fixes = (T.fixes or 0) + (action.undo and 0 or 1)
+  local serial = T.serial
+  local parts = { quote(T.dir .. "/bin/taoswitcher-fix"), serial, action.layout - 1, action.backspaces, quote(action.text) }
+  for _, device in ipairs(keyboards()) do
+    parts[#parts + 1] = quote(device.name)
+  end
+  hl.exec_cmd(table.concat(parts, " "))
+  -- Should the fix never report back, do not stay deaf.
+  hl.timer(function()
+    if taoswitcher.serial == serial and taoswitcher.engine and taoswitcher.engine.busy then
+      taoswitcher.engine:done()
+      taoswitcher.engine:reset()
+    end
+  end, { timeout = 2000, type = "oneshot" })
+end
+
+-- Called by bin/taoswitcher-fix when it has finished.
+function T.done(serial)
+  if serial == T.serial and T.engine then
+    T.engine:done()
+  end
+end
+
+-- A word whose fix was taken back with Backspace is never fixed again.
+function T.learn(word)
+  local file = T.exceptions and io.open(T.exceptions, "a")
+  if file then
+    file:write(word, "\n")
+    file:close()
+  end
+end
+
+-- A menu, a prompt or a panel that takes the keyboard is open. Password
+-- prompts are among them, so nothing typed into one is touched.
+local function input_layer_open()
+  for _, layer in ipairs(hl.get_layers()) do
+    local takes_keys = layer.keyboard_interactivity or layer.interactivity or 0
+    if layer.mapped and takes_keys ~= 0 then
+      return true
+    end
+  end
+  return false
+end
+
+local function excluded()
+  local window = hl.get_active_window()
+  local class = window and tostring(window.class or ""):lower() or ""
+  for _, name in ipairs(T.exclude or {}) do
+    if class:find(name, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Works out whether taoswitcher should be listening right now. moved: the
+-- keyboard went to another window, so what was typed is out of reach.
+function T.refresh(moved)
+  if not T.engine then
+    return
+  end
+  local on = T.on and not excluded() and not input_layer_open()
+  if on ~= T.engine.enabled then
+    T.engine:set_enabled(on)
+  elseif moved then
+    T.engine:reset()
+  end
+end
+
+function T.key(code, state)
+  local engine = T.engine
+  if not engine then
+    return
+  end
+  if engine:key(code, state) then
+    -- A key held until it repeats types letters no event tells about.
+    local presses = engine.presses
+    hl.timer(function()
+      local now = taoswitcher.engine
+      if now == engine and now.down[code] and now.presses == presses then
+        now:spoil()
+      end
+    end, { timeout = T.repeat_ms, type = "oneshot" })
+  end
+end
+
+-- options: dir, keymap (file), layouts ("us,ru"), exceptions (file),
+-- enabled, instant, exclude (list of window class fragments)
+function T.start(options)
+  local Engine = dofile(options.dir .. "/engine.lua")
+  local keymap = dofile(options.keymap)
+  T.dir, T.layouts, T.exceptions = options.dir, options.layouts, options.exceptions
+  T.on = options.enabled ~= false
+  T.exclude = {}
+  for _, name in ipairs(options.exclude or {}) do
+    T.exclude[#T.exclude + 1] = tostring(name):lower()
+  end
+  T.repeat_ms = math.max(60, (tonumber(hl.get_config("input.repeat_delay")) or 600) - 40)
+
+  local words = {}
+  local file = io.open(T.exceptions or "", "r")
+  if file then
+    for line in file:lines() do
+      words[#words + 1] = line
+    end
+    file:close()
+  end
+
+  T.models = Engine.pick_models(keymap, options.dir .. "/models")
+  T.engine = Engine.new({
+    keymap = keymap, models = T.models, exceptions = words,
+    layout = T.layout, pointer = T.pointer, act = T.act, learn = T.learn,
+    config = { instant = options.instant ~= false },
+  })
+  T.engine.enabled = false
+  T.refresh()
+
+  if not T.listening then
+    T.listening = true
+    -- The functions are looked up on each event, so loading this file again
+    -- replaces them without adding a second listener.
+    hl.on("input.keyboard.key", function(code, _, state) taoswitcher.key(code, state) end)
+    hl.on("window.active", function() taoswitcher.refresh(true) end)
+    for _, event in ipairs({ "layer.opened", "layer.closed" }) do
+      hl.on(event, function() taoswitcher.refresh(false) end)
+    end
+  end
+  return T.status()
+end
+
+function T.stop()
+  T.on = false
+  T.refresh()
+end
+
+-- One line for the plugin: "on|off", the number of fixes made, and for each
+-- layout its language, or "-" where taoswitcher knows none.
+function T.status()
+  local parts = { T.on and "on" or "off", T.fixes or 0 }
+  for g, model in ipairs(T.models or {}) do
+    parts[#parts + 1] = (T.engine.km.layouts[g] or "?") .. "=" .. (model and model.language or "-")
+  end
+  return table.concat(parts, " ")
+end
+
+return T

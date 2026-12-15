@@ -1,0 +1,103 @@
+#!/usr/bin/lua
+-- Measures the judging on word lists: how often a word typed in the right
+-- layout is "fixed" by mistake, and how often and how soon a word typed in
+-- the wrong layout is fixed.
+--
+--   tools/evaluate <layouts> <typed layout index> <on layout index> [word list] [from] [to]
+--
+-- e.g. `tools/evaluate us,ru 2 1` types Russian words with the US layout on.
+-- With the two indexes equal it counts the mistakes. The word list defaults
+-- to the dictionary of the typed language; a FrequencyWords file can be
+-- given instead, with the ranks to take from it.
+local here = arg[0]:match("^(.*)/tools/[^/]*$") or "."
+local Engine = dofile(here .. "/engine.lua")
+local layouts, typed, on, list = arg[1], tonumber(arg[2]), tonumber(arg[3]), arg[4]
+local from, to = tonumber(arg[5]) or 1, tonumber(arg[6]) or 1e9
+
+local pipe = io.popen(here .. "/bin/taoswitcher-keymap '" .. layouts .. "' '" .. layouts:gsub("[^,]", "") .. "'")
+local keymap = load(pipe:read("a"))()
+pipe:close()
+local models = Engine.pick_models(keymap, here .. "/models")
+for g, model in ipairs(models) do
+  io.write(keymap.layouts[g], "=", model and model.language or "none", " ")
+end
+print()
+
+local key_of = {}
+for code, levels in pairs(keymap.groups[typed]) do
+  for level = 2, 1, -1 do
+    if levels[level] then
+      key_of[levels[level][1]] = { code, level }
+    end
+  end
+end
+
+-- A letter with an accent is the accent key and then the letter key.
+for pair, made in pairs(keymap.compose[typed] or {}) do
+  local accent, letter = pair:match("^(" .. "[%z\1-\127\194-\253][\128-\191]*" .. ")(.+)$")
+  if not key_of[made[1]] and key_of[accent] and key_of[letter] then
+    key_of[made[1]] = { key_of[accent], key_of[letter] }
+  end
+end
+
+local words = {}
+if list then
+  local n = 0
+  for line in io.lines(list) do
+    n = n + 1
+    if n >= from and n <= to then
+      words[#words + 1] = { line:match("^(%S+)"), n }
+    end
+  end
+else
+  for word, rank in pairs(models[typed].rank) do
+    words[#words + 1] = { word, rank }
+  end
+end
+
+-- TAOSWITCHER_CONFIG="instant_margin=2,cur_worst=1" tries other settings.
+local config = {}
+for name, value in (os.getenv("TAOSWITCHER_CONFIG") or ""):gmatch("([%w_]+)=([%d.]+)") do
+  config[name] = tonumber(value)
+end
+local engine = Engine.new({ keymap = keymap, models = models, config = config,
+  layout = function() return on end, act = function() end })
+local CHAR = "[%z\1-\127\194-\253][\128-\191]*"
+local total, weight_total, fixed, fixed_weight, instant, letters = 0, 0, 0, 0, 0, 0
+local examples = {}
+for _, entry in ipairs(words) do
+  local keys, ok = {}, true
+  for char in entry[1]:gmatch(CHAR) do
+    local key = key_of[char]
+    if not key then ok = false break end
+    if type(key[1]) == "table" then
+      keys[#keys + 1], keys[#keys + 2] = key[1], key[2]
+    else
+      keys[#keys + 1] = key
+    end
+  end
+  if ok and #keys > 0 then
+    local weight = 1 / entry[2]
+    total, weight_total = total + 1, weight_total + weight
+    local hit, at
+    for n = engine.cfg.instant_letters, #keys do
+      local prefix = table.move(keys, 1, n, 1, {})
+      if engine:judge(prefix, on, false) then hit, at = true, n break end
+    end
+    if hit then
+      instant = instant + 1
+      letters = letters + at
+    elseif engine:judge(keys, on, true) then
+      hit = true
+    end
+    if hit then
+      fixed, fixed_weight = fixed + 1, fixed_weight + weight
+    end
+    if (hit and typed == on or not hit and typed ~= on) and #examples < 40 then
+      examples[#examples + 1] = entry[1] .. (at and ("@" .. at) or "")
+    end
+  end
+end
+print(string.format("%d words; fixed %.2f%% of words, %.3f%% by how often they are typed; while typing %.1f%%, at letter %.1f on average",
+  total, 100 * fixed / total, 100 * fixed_weight / weight_total, 100 * instant / total, instant > 0 and letters / instant or 0))
+print((typed == on and "fixed by mistake: " or "missed: ") .. table.concat(examples, " "))

@@ -1,0 +1,32 @@
+#!/bin/bash
+# Carries out one fix. Started by taoswitcher.lua from inside Hyprland:
+#
+#   taoswitcher-fix <serial> <layout index> <backspaces> <text> [keyboard ...]
+#
+# Switches the named keyboards to the layout (counted from 0), erases
+# <backspaces> characters and types <text>, then tells taoswitcher it is done.
+# Does nothing while the session is locked.
+serial=$1 index=$2 count=$3 text=$4
+shift 4
+
+trap 'hyprctl eval "if taoswitcher then taoswitcher.done($serial) end" >/dev/null 2>&1' EXIT
+
+[[ $(hyprctl locked 2>/dev/null) == true ]] && exit 0
+
+batch=""
+for keyboard in "$@"; do
+  batch+="${batch:+ ; }switchxkblayout $keyboard $index"
+done
+[[ -n $batch ]] && hyprctl --batch "$batch" >/dev/null 2>&1
+
+keys=()
+for ((i = 0; i < count; i++)); do
+  keys+=(-k BackSpace)
+done
+if ((count > 0)) || [[ -n $text ]]; then
+  if [[ -n $text ]]; then
+    wtype "${keys[@]}" -- "$text"
+  else
+    wtype "${keys[@]}"
+  fi
+fi

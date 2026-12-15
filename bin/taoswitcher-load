@@ -1,0 +1,58 @@
+#!/bin/bash
+# Loads taoswitcher into Hyprland, or loads it again with new settings.
+#
+#   taoswitcher-load [--off] [--no-instant] [--exclude <class,class,...>]
+#
+# Reads the keyboard's layouts from Hyprland, has bin/taoswitcher-keymap work
+# out what each key types in each of them (kept in ~/.cache/taoswitcher), and
+# starts taoswitcher.lua inside Hyprland. Prints taoswitcher's status line, or
+# "single" when the keyboard has one layout and there is nothing to switch.
+set -euo pipefail
+here=$(dirname "$(dirname "$(readlink -f "$0")")")
+
+enabled=true instant=true exclude=""
+while (($#)); do
+  case $1 in
+  --off) enabled=false ;;
+  --no-instant) instant=false ;;
+  --exclude) exclude=${2:-}; shift ;;
+  esac
+  shift
+done
+
+# The layout list most keyboards share, as the bar's layout indicator takes it.
+mapfile -t names < <(hyprctl -j devices | jq -r '
+  [.keyboards[]
+    | select((.layout // "") | contains(","))
+    | select(.name | test("^(hl-virtual-keyboard|power-button|sleep-button|lid-switch|video-bus)") | not)]
+  | group_by(.layout) | max_by(length) // [] | .[0] // empty
+  | .layout, (.variant // ""), (.options // ""), (.model // ""), (.rules // "")')
+
+if ((${#names[@]} == 0)); then
+  hyprctl eval 'if taoswitcher and taoswitcher.stop then taoswitcher.stop() end' >/dev/null
+  echo single
+  exit 0
+fi
+
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/taoswitcher
+data=${XDG_CONFIG_HOME:-$HOME/.config}/taoswitcher
+mkdir -p "$cache" "$data"
+keymap=$cache/keymap-$(printf '%s\n' "${names[@]}" | sha1sum | cut -c1-16).lua
+if [[ ! -s $keymap || $here/bin/taoswitcher-keymap -nt $keymap ]]; then
+  "$here/bin/taoswitcher-keymap" "${names[@]}" > "$keymap.new"
+  mv "$keymap.new" "$keymap"
+fi
+
+# JSON strings are Lua strings too.
+options=$(jq -n --arg dir "$here" --arg keymap "$keymap" --arg layouts "${names[0]}" \
+  --arg exceptions "$data/exceptions" --arg exclude "$exclude" --argjson enabled "$enabled" --argjson instant "$instant" '
+  "{ dir = \($dir | tojson), keymap = \($keymap | tojson), layouts = \($layouts | tojson), "
+  + "exceptions = \($exceptions | tojson), enabled = \($enabled), instant = \($instant), exclude = { "
+  + ([$exclude | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != "") | tojson] | join(", ")) + " } }"' -r)
+
+answer=$(hyprctl eval "dofile($(jq -rn --arg path "$here/taoswitcher.lua" '$path | tojson')).start($options)")
+if [[ $answer != ok ]]; then
+  echo "taoswitcher-load: $answer" >&2
+  exit 1
+fi
+hyprctl repl "return taoswitcher.status()"
