@@ -13,7 +13,8 @@ personal details out of code, tests and commits.
   (`bin/taoswitcher-keymap`, cached in `~/.cache/taoswitcher`), loads the Lua
 - `bin/taoswitcher-fix`: switches the layout, erases and types with `wtype`,
   then calls `taoswitcher.done(serial)`
-- `TaoIcon.qml`: the icon, a taijitu drawn as a shape (no font glyph)
+- `TaoIcon.qml`: the icon, a taijitu of straight lines (a hexagon, the halves
+  divided along two half-size hexagons), drawn as a shape (no font glyph)
 - `Widget.qml`: the bar icon and panel; runs the loader at start, on a
   settings change and on `configreloaded`
 - `models/<language>.lua`: built by `tools/build-models`; never edited by hand
