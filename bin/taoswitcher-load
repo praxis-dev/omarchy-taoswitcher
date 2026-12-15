@@ -1,7 +1,10 @@
 #!/bin/bash
 # Loads taoswitcher into Hyprland, or loads it again with new settings.
 #
-#   taoswitcher-load [--off] [--no-instant] [--exclude <class,class,...>]
+#   taoswitcher-load [--off] [--no-instant] [--monitor] [--exclude <class,class,...>]
+#
+# --monitor writes what taoswitcher does, fixes with their text, to
+# ~/.local/state/taoswitcher/monitor.jsonl, for tools/report.
 #
 # Reads the keyboard's layouts from Hyprland, has bin/taoswitcher-keymap work
 # out what each key types in each of them (kept in ~/.cache/taoswitcher), and
@@ -10,11 +13,17 @@
 set -euo pipefail
 here=$(dirname "$(dirname "$(readlink -f "$0")")")
 
-enabled=true instant=true exclude=""
+enabled=true instant=true exclude="" monitor=""
 while (($#)); do
   case $1 in
   --off) enabled=false ;;
   --no-instant) instant=false ;;
+  --monitor)
+    monitor=${XDG_STATE_HOME:-$HOME/.local/state}/taoswitcher/monitor.jsonl
+    mkdir -p "$(dirname "$monitor")"
+    touch "$monitor"
+    chmod 600 "$monitor"
+    ;;
   --exclude) exclude=${2:-}; shift ;;
   esac
   shift
@@ -45,9 +54,10 @@ fi
 
 # JSON strings are Lua strings too.
 options=$(jq -n --arg dir "$here" --arg keymap "$keymap" --arg layouts "${names[0]}" \
-  --arg exceptions "$data/exceptions" --arg exclude "$exclude" --argjson enabled "$enabled" --argjson instant "$instant" '
+  --arg exceptions "$data/exceptions" --arg monitor "$monitor" --arg exclude "$exclude" --argjson enabled "$enabled" --argjson instant "$instant" '
   "{ dir = \($dir | tojson), keymap = \($keymap | tojson), layouts = \($layouts | tojson), "
-  + "exceptions = \($exceptions | tojson), enabled = \($enabled), instant = \($instant), exclude = { "
+  + "exceptions = \($exceptions | tojson), "
+  + (if $monitor != "" then "monitor = \($monitor | tojson), " else "" end) + "enabled = \($enabled), instant = \($instant), exclude = { "
   + ([$exclude | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != "") | tojson] | join(", ")) + " } }"' -r)
 
 answer=$(hyprctl eval "dofile($(jq -rn --arg path "$here/taoswitcher.lua" '$path | tojson')).start($options)")

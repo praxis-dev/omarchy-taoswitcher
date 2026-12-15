@@ -44,7 +44,11 @@ personal details out of code, tests and commits.
 ## Rules
 
 - Never fix while the session is locked or an input layer is open.
-- Typed text is never written or logged, except a word in the exceptions file.
+- Typed text is never written or logged, except a word in the exceptions
+  file, and the monitoring record when the `monitor` setting is on (off by
+  default; `tools/report` reads it).
+- A change to `Widget.qml` reaches the running bar only with
+  `omarchy-restart-shell`.
 - No bind and no edit in `~/.config/hypr`.
 - Every `Text` sets `textFormat: Text.PlainText`.
 - Never edit `/usr/share/omarchy`.

@@ -21,7 +21,8 @@
     "defaults": {
       "enabled": true,
       "instant": true,
-      "exclude": "keepassxc"
+      "exclude": "keepassxc",
+      "monitor": false
     },
     "schema": [
       {
@@ -41,6 +42,12 @@
         "type": "string",
         "label": "Apps left alone (parts of window classes, comma separated)",
         "defaultValue": "keepassxc"
+      },
+      {
+        "key": "monitor",
+        "type": "boolean",
+        "label": "Keep a record of fixes and misses, with their text, for tools/report",
+        "defaultValue": false
       }
     ]
   }

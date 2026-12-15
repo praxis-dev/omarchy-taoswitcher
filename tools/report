@@ -1,0 +1,71 @@
+#!/usr/bin/python3
+"""Sums up the monitoring record (~/.local/state/taoswitcher/monitor.jsonl).
+
+    tools/report [hours]      # the last so many hours; everything when left out
+
+Per app: words typed, fixes, fixes taken back, and misses. A miss is a word
+that was erased with Backspace and followed by a layout switch made by hand:
+what taoswitcher should have fixed and did not.
+"""
+import collections
+import json
+import os
+import pathlib
+import sys
+import time
+
+path = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")) / "taoswitcher/monitor.jsonl"
+since = time.time() - float(sys.argv[1]) * 3600 if len(sys.argv) > 1 else 0
+events = []
+for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+  try:
+    event = json.loads(line)
+  except ValueError:
+    continue
+  if event.get("time", 0) >= since:
+    events.append(event)
+if not events:
+  sys.exit("No record yet. Turn monitoring on: omarchy bar set praxis-dev.taoswitcher monitor true --json")
+
+apps = collections.defaultdict(collections.Counter)
+undone, missed, switched, corrected = [], [], 0, 0
+for event in events:
+  app, kind = event.get("app") or "(none)", event["event"]
+  if kind == "word":
+    apps[app]["words"] += 1
+  elif kind == "fix":
+    apps[app]["fixes by hand" if event.get("how") == "by hand" else "fixes"] += 1
+    apps[app][event.get("how", "")] += 1
+  elif kind == "undo":
+    apps[app]["taken back"] += 1
+    undone.append((app, event["old"], event["new"]))
+  elif kind == "switch":
+    switched += 1
+    if event.get("erased", 0) > 0 and event.get("typed"):
+      apps[app]["missed"] += 1
+      missed.append((app, event["typed"], event["meant"], event["erased"]))
+  elif kind == "erased" and event.get("after_fix"):
+    apps[app]["erased after a fix"] += 1
+    corrected += 1
+
+span = (events[-1]["time"] - events[0]["time"]) / 3600
+total = collections.Counter()
+for counts in apps.values():
+  total.update(counts)
+print("%.1f hours, %d words, %d fixes (%d while typing, %d at the end, %d after Enter), %d by hand" % (
+  span, total["words"], total["fixes"], total["while typing"], total["at the end"], total["after Enter"], total["fixes by hand"]))
+print("%d taken back, %d erased after a fix, %d missed, %d layout switches by hand" % (
+  total["taken back"], corrected, total["missed"], switched))
+print()
+print("%-34s %6s %6s %6s %6s %6s" % ("app", "words", "fixes", "back", "erased", "missed"))
+for app, counts in sorted(apps.items(), key=lambda item: -item[1]["words"]):
+  print("%-34s %6d %6d %6d %6d %6d" % (app[:34], counts["words"], counts["fixes"] + counts["fixes by hand"],
+                                       counts["taken back"], counts["erased after a fix"], counts["missed"]))
+if undone:
+  print("\nTaken back (typed -> fix):")
+  for app, old, new in undone[-30:]:
+    print("  %-24s %r -> %r" % (app[:24], old, new))
+if missed:
+  print("\nMissed (typed, meant, characters erased):")
+  for app, typed, meant, erased in missed[-30:]:
+    print("  %-24s %r  %r  %d" % (app[:24], typed, meant, erased))

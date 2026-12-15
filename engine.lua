@@ -173,6 +173,11 @@ function Engine.new(options)
   self.pointer = options.pointer or function() return "" end
   self.act = options.act
   self.learn = options.learn or function() end
+  -- note(event, data): told what happens, for the monitoring. Off: nothing.
+  self.note = options.note
+  -- What Backspace is erasing, kept across resets: a word erased and typed
+  -- again after a switch by hand is a word taoswitcher missed.
+  self.erasing = { run = 0 }
   self.cfg = setmetatable(options.config or {}, { __index = Engine.defaults })
   self.exceptions, self.exception_prefix = {}, {}
   for _, word in ipairs(options.exceptions or {}) do
@@ -371,6 +376,18 @@ function Engine:follows(keys, g, target)
   return alt_rank ~= nil and alt_rank <= self.cfg.carry_rank and (not rank or rank > alt_rank * 10)
 end
 
+-- For the monitoring: what the keys read as in layout g.
+function Engine:text(keys, g)
+  local view = keys and self.km.groups[g] and self:view(keys, g)
+  return view and view.text or ""
+end
+
+function Engine:tell(event, data)
+  if self.note then
+    self.note(event, data)
+  end
+end
+
 -- Erase the word and type it again in layout `target`. term is the key that
 -- ended the word, { code, level, kind }, or nil while it is being typed.
 function Engine:fix(target, term, keys, with_carry)
@@ -420,6 +437,8 @@ function Engine:fix(target, term, keys, with_carry)
   self.carry = {}
   self.locked = true
   self.busy = true
+  self:tell("fix", { from = g, to = target, old = old_text, new = new_text,
+    how = self.manual and "by hand" or (term and "at the end" or "while typing") })
   self.act({ layout = target, backspaces = count, text = new_text })
   return true
 end
@@ -440,6 +459,7 @@ function Engine:undo(fixed)
   -- The Backspace has already erased one character, of the fixed text; the
   -- rest of that text goes and the original comes back without its last one.
   local keep = fixed.old:sub(1, (utf8.offset(fixed.old, -1) or 1) - 1)
+  self:tell("undo", { from = fixed.from, to = fixed.to, old = fixed.old, new = fixed.new })
   self.act({ layout = fixed.from, backspaces = fixed.count - 1, text = keep, undo = true })
 end
 
@@ -467,7 +487,10 @@ function Engine:convert()
     local alt = self:view(keys, target)
     if alt and alt.text ~= cur.text then
       local last = self.last
-      if not self:fix(target, term, keys, false) then
+      self.manual = true
+      local done = self:fix(target, term, keys, false)
+      self.manual = false
+      if not done then
         return false
       end
       self.fixed = nil
@@ -493,8 +516,13 @@ function Engine:finish(term)
   end
 
   local short = #keys > 0 and #keys <= 2 and not self.locked
+  if #keys > 0 then
+    self:tell("word", { letters = #keys, fixed = (target or self.locked) and true or false })
+    self.erasing.last = not target and not self.locked and { keys = keys, group = g } or nil
+  end
   if target and term.kind == "enter" then
     -- The line is sent; what is left to do is the layout for the next one.
+    self:tell("fix", { from = g, to = target, old = self:text(keys, g), new = self:text(keys, target), how = "after Enter" })
     self.group = target
     self.busy = true
     self.act({ layout = target, backspaces = 0, text = "" })
@@ -585,7 +613,14 @@ function Engine:key(code, state)
 
   local fixed, last = self.fixed, self.last
   self.fixed, self.last = nil, nil
+  local erasing = self.erasing
   if special == "backspace" then
+    if erasing.run == 0 then
+      erasing.subject = #self.tok > 0 and { keys = table.move(self.tok, 1, #self.tok, 1, {}), group = self.group }
+        or erasing.last
+      erasing.after_fix = fixed and true or self.locked
+    end
+    erasing.run = erasing.run + 1
     if fixed then
       self:undo(fixed)
     elseif #self.tok > 0 then
@@ -597,6 +632,16 @@ function Engine:key(code, state)
   end
 
   local g = self.layout()
+  if g ~= self.group and self.group then
+    local subject = erasing.run > 0 and erasing.subject or nil
+    self:tell("switch", { from = self.group, to = g, erased = erasing.run,
+      typed = subject and self:text(subject.keys, subject.group) or "",
+      meant = subject and self:text(subject.keys, g) or "",
+      word = self:text(self.tok, self.group) })
+  elseif erasing.run >= 3 then
+    self:tell("erased", { count = erasing.run, after_fix = erasing.after_fix and true or false })
+  end
+  erasing.run = 0
   if g ~= self.group then
     -- The layout was changed by hand, perhaps in the middle of the word.
     if #self.tok > 0 then

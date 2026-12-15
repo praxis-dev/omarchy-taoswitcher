@@ -66,6 +66,35 @@ function T.done(serial)
   end
 end
 
+-- The monitoring, when it is on: one JSON line per event in T.monitor, with
+-- the time and the app. Fixes and misses are written with their text.
+local function json(value)
+  if type(value) == "string" then
+    return '"' .. value:gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"'
+  end
+  return tostring(value)
+end
+
+function T.note(event, data)
+  local file = T.monitor and io.open(T.monitor, "a")
+  if not file then
+    return
+  end
+  local window = hl.get_active_window()
+  local parts = { '"time":' .. os.time(), '"event":' .. json(event), '"app":' .. json(window and tostring(window.class or "") or "") }
+  for _, name in ipairs({ "from", "to", "old", "new", "how", "erased", "typed", "meant", "word", "letters", "fixed", "count", "after_fix" }) do
+    if data[name] ~= nil then
+      local value = data[name]
+      if (name == "from" or name == "to") and T.engine then
+        value = T.engine.km.layouts[value] or value
+      end
+      parts[#parts + 1] = json(name) .. ":" .. json(value)
+    end
+  end
+  file:write("{", table.concat(parts, ","), "}\n")
+  file:close()
+end
+
 -- A word whose fix was taken back with Backspace is never fixed again.
 function T.learn(word)
   local file = T.exceptions and io.open(T.exceptions, "a")
@@ -130,12 +159,13 @@ function T.key(code, state)
 end
 
 -- options: dir, keymap (file), layouts ("us,ru"), exceptions (file),
--- enabled, instant, exclude (list of window class fragments)
+-- enabled, instant, exclude (list of window class fragments), monitor (file)
 function T.start(options)
   local Engine = dofile(options.dir .. "/engine.lua")
   local keymap = dofile(options.keymap)
   T.dir, T.layouts, T.exceptions = options.dir, options.layouts, options.exceptions
   T.on = options.enabled ~= false
+  T.monitor = options.monitor
   T.exclude = {}
   for _, name in ipairs(options.exclude or {}) do
     T.exclude[#T.exclude + 1] = tostring(name):lower()
@@ -154,7 +184,7 @@ function T.start(options)
   T.models = Engine.pick_models(keymap, options.dir .. "/models")
   T.engine = Engine.new({
     keymap = keymap, models = T.models, exceptions = words,
-    layout = T.layout, pointer = T.pointer, act = T.act, learn = T.learn,
+    layout = T.layout, pointer = T.pointer, act = T.act, learn = T.learn, note = T.monitor and T.note or nil,
     config = { instant = options.instant ~= false },
   })
   T.engine.enabled = false

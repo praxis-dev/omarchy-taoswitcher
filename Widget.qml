@@ -24,6 +24,7 @@ Panel {
   onSavedChanged: chosen = null
 
   readonly property bool instant: root.setting("instant", true) !== false
+  readonly property bool monitor: root.setting("monitor", false) === true
   readonly property string exclude: String(root.setting("exclude", "keepassxc") || "")
   readonly property string script: decodeURIComponent(
     String(Qt.resolvedUrl("bin/taoswitcher-load")).replace(/^file:\/\//, ""))
@@ -31,6 +32,7 @@ Panel {
     var args = [script, "--exclude", exclude]
     if (!active) args.push("--off")
     if (!instant) args.push("--no-instant")
+    if (monitor) args.push("--monitor")
     return args
   }
 

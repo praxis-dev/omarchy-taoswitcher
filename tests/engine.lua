@@ -20,7 +20,7 @@ end
 -- <ctrl+a> <shifts> <move> (the mouse) <hold> (a key held to repeat).
 local function bench(layouts, on, options)
   local km = keymap(layouts)
-  local b = { on = on, acts = {}, learned = {}, pointer = 0, auto = true }
+  local b = { on = on, acts = {}, learned = {}, notes = {}, pointer = 0, auto = true }
   options = options or {}
   b.engine = Engine.new({
     keymap = km, models = Engine.pick_models(km, here .. "/models"),
@@ -32,6 +32,9 @@ local function bench(layouts, on, options)
       if b.auto then b.engine:done() end
     end,
     learn = function(word) b.learned[#b.learned + 1] = word end,
+    note = function(event, data)
+      b.notes[#b.notes + 1] = event .. (data.typed and (":" .. data.typed .. ">" .. data.meant) or "")
+    end,
     exceptions = options.exceptions, config = options.config,
   })
   local code_of = {}
@@ -196,6 +199,20 @@ check_instant("German from US: only where the keys differ", bench("us,de", 1).ty
 check("German in German", bench("us,de", 2).type("zwischen zwei jahren ", 2), "")
 check("three layouts", bench("us,ru,de", 1, slow).type("привет ", 2).type("yes ", 1), "2:7:привет  | 1:4:yes ")
 check("Russian and Ukrainian share most keys", bench("ru,ua", 1).type("привіт ", 2), "2:7:привіт ")
+
+-- The monitoring is told of a miss: a word erased, the layout switched by
+-- hand, and typed again.
+do
+  local b = bench("us,ru", 1).type("fps <bs><bs><bs><bs>", 1)
+  b.on = 2
+  b.type("азы ", 2)
+  count = count + 1
+  local got = table.concat(b.notes, " ")
+  if got ~= "word switch:fps>азы word" then
+    failed = failed + 1
+    print("FAIL a miss is noted\n  got:  " .. got)
+  end
+end
 
 -- A layout with no language model is never switched to or from.
 check("no model, no fix", bench("us,by", 2).type("hello ", 1), "")

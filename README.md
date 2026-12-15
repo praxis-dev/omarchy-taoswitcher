@@ -47,6 +47,16 @@ In the bar's widget settings, or with `omarchy bar set praxis-dev.taoswitcher <k
 | `enabled` | `true` | The switch |
 | `instant` | `true` | Fix a word while it is typed; `false`: only when it is finished |
 | `exclude` | `"keepassxc"` | Apps left alone: parts of window classes, comma separated |
+| `monitor` | `false` | Keep a record for `tools/report`, see below |
+
+### Monitoring
+
+With `monitor` on, taoswitcher writes what it does to
+`~/.local/state/taoswitcher/monitor.jsonl` (readable by you alone): each word
+as a count with its app, each fix and each fix taken back with the text, and
+each miss, a word you erased and typed again after switching the layout by
+hand, with what was typed. `tools/report [hours]` sums it up per app. Turn it
+off again when you have what you need; the file is yours to delete.
 
 ## What it leaves alone
 
@@ -96,7 +106,8 @@ the language. When another layout wins, `bin/taoswitcher-fix` switches the
 layout and types the word again with `wtype`.
 
 Typed text stays in memory for the word being typed and goes nowhere. No
-network, no log; the only thing written is a word whose fix you took back.
+network, no log; the only thing written is a word whose fix you took back,
+unless you turn monitoring on.
 
 ## Tests
 
