@@ -69,3 +69,11 @@ if missed:
   print("\nMissed (typed, meant, characters erased):")
   for app, typed, meant, erased in missed[-30:]:
     print("  %-24s %r  %r  %d" % (app[:24], typed, meant, erased))
+
+done = [event for event in events if event["event"] == "done"]
+if done:
+  hit = [event for event in done if event.get("keys", 0) > 0]
+  times = sorted(event.get("ms") or 0 for event in done)
+  print("\nFixes timed: %d, typical %d ms, slowest %d ms; a key was pressed during %d of them"
+        % (len(done), times[len(times) // 2], times[-1], len(hit)))
+

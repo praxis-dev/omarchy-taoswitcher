@@ -567,6 +567,11 @@ function Engine:key(code, state)
   -- While a fix is typed the keys seen are its own. A key that is already
   -- down is the input method passing that key on.
   if self.busy or self.down[code] or not self.enabled then
+    -- The fix's own keys have low codes (wtype counts them from 9), so a
+    -- letter key seen now is the typist not waiting: counted for monitoring.
+    if self.busy and code >= 24 and not modifier then
+      self.during = (self.during or 0) + 1
+    end
     return false
   end
   self.down[code] = true
@@ -711,7 +716,9 @@ function Engine:set_enabled(on)
 end
 
 -- The fix asked for with act() has been typed.
-function Engine:done()
+function Engine:done(ms)
+  self:tell("done", { ms = ms, keys = self.during or 0 })
+  self.during = 0
   self.busy = false
   self.down, self.held = {}, {}
   self.where = self.pointer()

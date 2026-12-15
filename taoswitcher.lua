@@ -60,9 +60,9 @@ function T.act(action)
 end
 
 -- Called by bin/taoswitcher-fix when it has finished.
-function T.done(serial)
+function T.done(serial, ms)
   if serial == T.serial and T.engine then
-    T.engine:done()
+    T.engine:done(ms)
   end
 end
 
@@ -82,7 +82,7 @@ function T.note(event, data)
   end
   local window = hl.get_active_window()
   local parts = { '"time":' .. os.time(), '"event":' .. json(event), '"app":' .. json(window and tostring(window.class or "") or "") }
-  for _, name in ipairs({ "from", "to", "old", "new", "how", "erased", "typed", "meant", "word", "letters", "fixed", "count", "after_fix" }) do
+  for _, name in ipairs({ "from", "to", "old", "new", "how", "erased", "typed", "meant", "word", "letters", "fixed", "count", "after_fix", "ms", "keys" }) do
     if data[name] ~= nil then
       local value = data[name]
       if (name == "from" or name == "to") and T.engine then

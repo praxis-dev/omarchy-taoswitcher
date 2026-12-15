@@ -9,7 +9,12 @@
 serial=$1 index=$2 count=$3 text=$4
 shift 4
 
-trap 'hyprctl eval "if taoswitcher then taoswitcher.done($serial) end" >/dev/null 2>&1' EXIT
+began=${EPOCHREALTIME/[.,]/}
+finish() {
+  local now=${EPOCHREALTIME/[.,]/}
+  hyprctl eval "if taoswitcher then taoswitcher.done($serial, $(((now - began) / 1000))) end" >/dev/null 2>&1
+}
+trap finish EXIT
 
 [[ $(hyprctl locked 2>/dev/null) == true ]] && exit 0
 
