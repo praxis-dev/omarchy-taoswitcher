@@ -19,7 +19,7 @@ in Hyprland, and knows 46 languages.
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/praxis-dev/omarchy-taoswitcher --enable
+omarchy plugin add https://github.com/praxis-dev/taomarchy-taoswitcher --enable
 ```
 
 Needs Omarchy 4 with its shell on Hyprland 0.57 or later, two or more layouts
