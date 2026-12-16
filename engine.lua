@@ -616,6 +616,11 @@ function Engine:key(code, state)
     end
     return false
   end
+  if self.settling and self.km.special[code] == "backspace" then
+    -- Just after a fix: its own erasing, passed on late by the input method,
+    -- and not the typist taking the fix back.
+    return false
+  end
   self.down[code] = true
   self.presses = self.presses + 1
   local held = self.held

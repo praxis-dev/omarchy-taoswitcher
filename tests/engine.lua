@@ -221,6 +221,17 @@ do
   check("the fix's own keys are not the typist's", b, "2:3:тес")
 end
 
+-- The input method passes the fix's own Backspace on late, after the fix.
+do
+  local b = bench("us,ru", 1)
+  b.type("ntc", 1)
+  b.engine.settling = 1
+  b.type("<bs>", 1)
+  check("a Backspace just after a fix is the fix's own", b, "2:3:тес")
+  b.engine.settling = nil
+  check("a later one takes it back", b.type("<bs>", 1), "2:3:тес | 1:2:nt")
+end
+
 -- The input method passes every key on, so each arrives twice.
 do
   local b = bench("us,ru", 1)

@@ -62,7 +62,16 @@ end
 -- Called by bin/taoswitcher-fix when it has finished.
 function T.done(serial, ms)
   if serial == T.serial and T.engine then
-    T.engine:done(ms)
+    -- The input method passes the fix's keys on with real key codes, some of
+    -- them after the fix has ended: a Backspace seen now is not the typist's.
+    local engine = T.engine
+    engine.settling = serial
+    hl.timer(function()
+      if engine.settling == serial then
+        engine.settling = nil
+      end
+    end, { timeout = 250, type = "oneshot" })
+    engine:done(ms)
   end
 end
 
