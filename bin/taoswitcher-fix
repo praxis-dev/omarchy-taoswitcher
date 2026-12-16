@@ -3,8 +3,8 @@
 #
 #   taoswitcher-fix <serial> <layout index> <backspaces> <text> [keyboard ...]
 #
-# Switches the named keyboards to the layout (counted from 0), erases
-# <backspaces> characters and types <text>, then tells taoswitcher it is done.
+# Erases <backspaces> characters and types <text>, switches the named
+# keyboards to the layout (counted from 0), then tells taoswitcher it is done.
 # Does nothing while the session is locked.
 serial=$1 index=$2 count=$3 text=$4
 shift 4
@@ -18,12 +18,6 @@ trap finish EXIT
 
 [[ $(hyprctl locked 2>/dev/null) == true ]] && exit 0
 
-batch=""
-for keyboard in "$@"; do
-  batch+="${batch:+ ; }switchxkblayout $keyboard $index"
-done
-[[ -n $batch ]] && hyprctl --batch "$batch" >/dev/null 2>&1
-
 keys=()
 for ((i = 0; i < count; i++)); do
   keys+=(-k BackSpace)
@@ -35,3 +29,13 @@ if ((count > 0)) || [[ -n $text ]]; then
     wtype "${keys[@]}"
   fi
 fi
+
+# The layout goes last, and on the keyboard that is typed on last of all.
+# An input method (fcitx5) that holds the keyboard is handed the layout only
+# when it changes: handed wtype's keyboard and then the real one again, it
+# starts that one in its first layout. So the change has to come after wtype.
+batch=""
+for keyboard in "$@"; do
+  batch+="${batch:+ ; }switchxkblayout $keyboard $index"
+done
+[[ -n $batch ]] && hyprctl --batch "$batch" >/dev/null 2>&1

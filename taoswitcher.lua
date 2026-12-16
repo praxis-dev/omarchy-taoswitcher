@@ -46,9 +46,16 @@ function T.act(action)
   T.fixes = (T.fixes or 0) + (action.undo and 0 or 1)
   local serial = T.serial
   local parts = { quote(T.dir .. "/bin/taoswitcher-fix"), serial, action.layout - 1, action.backspaces, quote(action.text) }
+  -- The keyboard that is typed on goes last (see bin/taoswitcher-fix): the
+  -- buttons and the input method's own keyboard first.
+  local first, last = {}, {}
   for _, device in ipairs(keyboards()) do
-    parts[#parts + 1] = quote(device.name)
+    local name = device.name
+    local typed_on = name:find("keyboard", 1, true) and not name:find("virtual", 1, true)
+    table.insert(typed_on and last or first, quote(name))
   end
+  table.move(first, 1, #first, #parts + 1, parts)
+  table.move(last, 1, #last, #parts + 1, parts)
   hl.exec_cmd(table.concat(parts, " "))
   -- Should the fix never report back, do not stay deaf.
   hl.timer(function()
