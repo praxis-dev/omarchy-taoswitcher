@@ -388,6 +388,51 @@ function Engine:tell(event, data)
   end
 end
 
+-- Ask for a fix and stay deaf to its keys until done(). The typist's own
+-- keys in that time are kept in `extra`: they land somewhere inside the fix.
+function Engine:send(action, repair)
+  self.busy = true
+  self.sent = action
+  self.rounds = repair and (self.rounds or 0) + 1 or 0
+  -- The fix's own keys are counted from 9; a long text reaches the letters.
+  self.extra = { off = (utf8.len(action.text) or #action.text) >= 14 }
+  self.bdown, self.bshift = {}, self.held.shift or 0
+  for code in pairs(self.down) do
+    self.bdown[code] = true
+  end
+  self.act(action)
+end
+
+-- A key of the typist while a fix is being typed.
+function Engine:during(code, state, modifier)
+  local extra = self.extra
+  if code < 24 or not extra or extra.off then
+    return
+  end
+  if state == 0 then
+    if self.bdown[code] and modifier == "shift" then
+      self.bshift = math.max(0, self.bshift - 1)
+    end
+    self.bdown[code] = nil
+    return
+  end
+  if self.bdown[code] then
+    return
+  end
+  self.bdown[code] = true
+  if modifier == "shift" then
+    self.bshift = self.bshift + 1
+  elseif modifier then
+    if modifier ~= "ignore" then
+      extra.bad = true
+    end
+  elseif self.km.special[code] and self.km.special[code] ~= "space" then
+    extra.bad = true
+  else
+    extra[#extra + 1] = { code, self.bshift > 0 and 2 or 1 }
+  end
+end
+
 -- Erase the word and type it again in layout `target`. term is the key that
 -- ended the word, { code, level, kind }, or nil while it is being typed.
 function Engine:fix(target, term, keys, with_carry)
@@ -436,10 +481,9 @@ function Engine:fix(target, term, keys, with_carry)
   self.group = target
   self.carry = {}
   self.locked = true
-  self.busy = true
   self:tell("fix", { from = g, to = target, old = old_text, new = new_text,
     how = self.manual and "by hand" or (term and "at the end" or "while typing") })
-  self.act({ layout = target, backspaces = count, text = new_text })
+  self:send({ layout = target, backspaces = count, text = new_text })
   return true
 end
 
@@ -448,7 +492,6 @@ function Engine:undo(fixed)
   self.group = fixed.from
   self.locked = true
   self.carry = {}
-  self.busy = true
   if fixed.mid then
     self.undone = true
     -- The Backspace also took the last key of the word.
@@ -460,7 +503,7 @@ function Engine:undo(fixed)
   -- rest of that text goes and the original comes back without its last one.
   local keep = fixed.old:sub(1, (utf8.offset(fixed.old, -1) or 1) - 1)
   self:tell("undo", { from = fixed.from, to = fixed.to, old = fixed.old, new = fixed.new })
-  self.act({ layout = fixed.from, backspaces = fixed.count - 1, text = keep, undo = true })
+  self:send({ layout = fixed.from, backspaces = fixed.count - 1, text = keep, undo = true })
 end
 
 -- The convert key: the word being typed, or the one just finished, goes to
@@ -524,8 +567,7 @@ function Engine:finish(term)
     -- The line is sent; what is left to do is the layout for the next one.
     self:tell("fix", { from = g, to = target, old = self:text(keys, g), new = self:text(keys, target), how = "after Enter" })
     self.group = target
-    self.busy = true
-    self.act({ layout = target, backspaces = 0, text = "" })
+    self:send({ layout = target, backspaces = 0, text = "" })
     self.carry = {}
   elseif target then
     self:fix(target, term, keys, true)
@@ -556,7 +598,9 @@ end
 function Engine:key(code, state)
   local modifier = self.km.modifiers[code]
   if state == 0 then
-    if self.down[code] and not self.busy then
+    if self.busy then
+      self:during(code, state, modifier)
+    elseif self.down[code] then
       self.down[code] = nil
       if modifier then
         self.held[modifier] = math.max(0, (self.held[modifier] or 1) - 1)
@@ -567,10 +611,8 @@ function Engine:key(code, state)
   -- While a fix is typed the keys seen are its own. A key that is already
   -- down is the input method passing that key on.
   if self.busy or self.down[code] or not self.enabled then
-    -- The fix's own keys have low codes (wtype counts them from 9), so a
-    -- letter key seen now is the typist not waiting: counted for monitoring.
-    if self.busy and code >= 24 and not modifier then
-      self.during = (self.during or 0) + 1
+    if self.busy and self.enabled then
+      self:during(code, state, modifier)
     end
     return false
   end
@@ -717,11 +759,48 @@ end
 
 -- The fix asked for with act() has been typed.
 function Engine:done(ms)
-  self:tell("done", { ms = ms, keys = self.during or 0 })
-  self.during = 0
+  local extra, sent = self.extra or {}, self.sent
+  self.extra, self.sent = nil, nil
+  self:tell("done", { ms = ms, keys = #extra + (extra.bad and 1 or 0) })
   self.busy = false
   self.down, self.held = {}, {}
   self.where = self.pointer()
+  if not sent or (#extra == 0 and not extra.bad) then
+    return
+  end
+  -- Keys were pressed while the fix was typed. Each put one character in
+  -- among the fix's own, so the text now ends in as many characters as the
+  -- fix typed plus one for each key, in an order nobody knows: erase that
+  -- many and type the fix and those keys again.
+  local letters, more = true, {}
+  for _, key in ipairs(extra) do
+    local one = self.km.special[key[1]] == "space" and { text = " ", count = 1 } or self:view({ key }, sent.layout)
+    if extra.bad or self.rounds >= 3 or not one or one.count ~= 1 then
+      self:reset()
+      return
+    end
+    more[#more + 1] = one.text
+    letters = letters and self.letter_key[key[1]] or false
+  end
+  local view = { text = table.concat(more) }
+  local fixed = self.fixed
+  if letters then
+    for _, key in ipairs(extra) do
+      self.tok[#self.tok + 1] = key
+    end
+    local was = fixed and fixed.mid and self:view(extra, fixed.from)
+    if was then
+      fixed.count, fixed.old, fixed.new = fixed.count + #extra, fixed.old .. was.text, fixed.new .. view.text
+    else
+      self.fixed = nil
+    end
+  else
+    local group = self.group
+    self:reset()
+    self.group = group
+  end
+  self:send({ layout = sent.layout, backspaces = (utf8.len(sent.text) or #sent.text) + #extra,
+    text = sent.text .. view.text, undo = true }, true)
 end
 
 return Engine

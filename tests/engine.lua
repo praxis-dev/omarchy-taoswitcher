@@ -170,14 +170,55 @@ check("both Shifts do the same", bench("us,ru", 1).type("hello<shifts>", 1), "2:
 check("or the word just finished", bench("us,ru", 1).type("hello <pause>", 1), "2:6:руддщ ")
 check("twice is back", bench("us,ru", 1).type("hello<pause><pause>", 1), "2:5:руддщ | 1:5:hello")
 
--- While a fix is being typed, keys are its own.
+-- Keys pressed while a fix is being typed land inside it: the fix is typed
+-- again with them at its end.
 do
   local b = bench("us,ru", 1)
   b.auto = false
   b.type("ntcn ", 1)
-  check("deaf while busy", b, "2:3:тес")
+  check("a fix is open", b, "2:3:тес")
   b.engine:done()
-  check("and listening again after", b.type(" ырщгдв ", 2), "2:3:тес | 1:3:sho")
+  check("typed again with the keys pressed meanwhile", b, "2:3:тес | 2:5:тест ")
+  b.engine:done()
+  check("and listening again after", b.type("ырщгдв ", 2), "2:3:тес | 2:5:тест  | 1:3:sho")
+end
+do
+  local b = bench("us,ru", 1)
+  b.auto = false
+  b.type("ntcn", 1)
+  b.engine:done()
+  check("letters join the word", b, "2:3:тес | 2:4:тест")
+  b.engine:done()
+  b.auto = true
+  check("which goes on unfixed", b.type("jdsq ", 1), "2:3:тес | 2:4:тест")
+  check("and nothing more to do", b.type("vbh ", 1), "2:3:тес | 2:4:тест")
+end
+do
+  local b = bench("us,ru", 1)
+  b.auto = false
+  b.type("ntcn", 1)
+  b.engine:done()
+  b.engine:done()
+  b.auto = true
+  check("Backspace takes the whole of it back", b.type("<bs>", 1), "2:3:тес | 2:4:тест | 1:3:ntc")
+end
+do
+  local b = bench("us,ru", 1)
+  b.auto = false
+  b.type("ntc<bs>", 1)
+  b.engine:done()
+  check("an erasing key meanwhile: hands off", b, "2:3:тес")
+end
+do
+  local b = bench("us,ru", 1)
+  b.auto = false
+  for _, code in ipairs({ 57, 28 }) do b.engine:key(code, 1) b.engine:key(code, 0) end
+  b.engine:key(54, 1)
+  b.engine:key(54, 1)  -- the input method passing on the key that set the fix off
+  for _, code in ipairs({ 10, 11, 9, 9 }) do b.engine:key(code, 1) b.engine:key(code, 0) end
+  b.engine:key(54, 0) b.engine:key(54, 0)
+  b.engine:done()
+  check("the fix's own keys are not the typist's", b, "2:3:тес")
 end
 
 -- The input method passes every key on, so each arrives twice.

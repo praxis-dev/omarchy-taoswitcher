@@ -33,6 +33,11 @@ personal details out of code, tests and commits.
 - `wtype`'s own keys come through the listener with small keycodes (9, 10,
   ...) that mean Escape, 1, 2 on a real keyboard. The engine is deaf
   (`busy`) from `act` until `done`.
+- A fix takes about 80 ms and the typist does not wait: a key was pressed
+  during about half of the fixes. Each such key puts one character somewhere
+  among the fix's own, so afterwards the text ends in the fix's length plus
+  one per key. The engine keeps those keys (codes from 24 up, `during`) and
+  types the fix again with them at its end (`done`), up to three times.
 - Hyprland's Lua has no layout-change and no mouse event. The layout is read
   from `hl.get_devices()` on each key; a pointer that moved since the last key
   stands for a click.
