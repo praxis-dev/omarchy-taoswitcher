@@ -159,7 +159,10 @@ check("Backspace erases a key", bench("us,ru", 1, slow).type("ghbdtx<bs>n ", 1),
 check("a path", bench("us,ru", 1).type("/ghbdtn ", 1), "")
 
 -- Taking a fix back.
-check("Backspace after a fix while typing", bench("us,ru", 1).type("ntc<bs>", 1).type("cn nt", 1), "2:3:тес | 1:2:nt", "ntcn")
+check("Backspace after a fix while typing", bench("us,ru", 1).type("ntc<bs>", 1).type("cn nt", 1), "2:3:тес | 1:2:nt", "")
+check("the same a second time: learned", bench("us,ru", 1).type("ntc<bs>", 1).type("cn ntc<bs>", 1).type("cn ", 1),
+  "2:3:тес | 1:2:nt | 2:3:тес | 1:2:nt", "ntcn")
+check("the mouse moved in a word: the rest is no word", bench("us,ru", 1).type("ghb<move>dtn ", 1), "")
 check("Backspace after a fix at the end", bench("us,ru", 1).type("lf <bs>", 1), "2:3:да  | 1:2:lf", "lf")
 check("a learned word is left alone", bench("us,ru", 1, { exceptions = { "ghbdtn" } }).type("ghbdtn ", 1), "")
 check("another key first, and Backspace is just Backspace", bench("us,ru", 1).type("ntc", 1).type("т<bs>", 2), "2:3:тес")

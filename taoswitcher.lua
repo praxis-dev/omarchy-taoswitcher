@@ -35,9 +35,20 @@ function T.layout()
   return index + 1
 end
 
+-- Where the pointer is, for the engine to see that it moved. A pointer that
+-- drifts a little under a palm has not moved: the answer changes only once
+-- it is some way from where it was last told.
 function T.pointer()
   local at = hl.get_cursor_pos()
-  return at and (math.floor(at.x) .. "," .. math.floor(at.y)) or ""
+  if not at then
+    return ""
+  end
+  local spot = T.spot
+  if not spot or math.abs(at.x - spot.x) > 40 or math.abs(at.y - spot.y) > 40 then
+    spot = { x = math.floor(at.x), y = math.floor(at.y) }
+    T.spot = spot
+  end
+  return spot.x .. "," .. spot.y
 end
 
 -- Carry out a fix the engine asked for.
@@ -153,9 +164,16 @@ function T.refresh(moved)
     return
   end
   local on = T.on and not excluded() and not input_layer_open()
+  -- A panel that closes hands the keyboard back to the window that had it,
+  -- and that is told as a window becoming active too: only another window
+  -- puts what was typed out of reach.
+  local window = hl.get_active_window()
+  local address = window and tostring(window.address) or ""
+  local other = moved and address ~= T.window
+  T.window = address
   if on ~= T.engine.enabled then
     T.engine:set_enabled(on)
-  elseif moved then
+  elseif other then
     T.engine:reset()
   end
 end

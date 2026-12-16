@@ -200,6 +200,7 @@ function Engine.new(options)
   self.down, self.held = {}, {}
   self.presses = 0
   self.seen = {}
+  self.strikes = {}
   self.enabled = true
   self.busy = false
   self.group = nil
@@ -553,9 +554,14 @@ function Engine:finish(term)
     target = self:judge(keys, g, true)
   end
   if self.undone and #keys > 0 then
+    -- A Backspace right after a fix made while typing may be a slip of the
+    -- finger put right: the word is learned the second time it happens.
     local view = self:view(keys, g)
     if view then
-      self:except(view.lower)
+      self.strikes[view.lower] = (self.strikes[view.lower] or 0) + 1
+      if self.strikes[view.lower] >= 2 then
+        self:except(view.lower)
+      end
     end
   end
 
@@ -678,7 +684,13 @@ function Engine:key(code, state, time)
     -- The pointer moved since the last key: a click may have put the text
     -- cursor somewhere else.
     self.where = where
-    self:reset()
+    if #self.tok > 0 then
+      -- In the middle of a word: more likely a brushed touchpad than a
+      -- click. Either way the rest of this word is not a word of its own.
+      self:spoil()
+    else
+      self:reset()
+    end
   end
   if chord then
     self:reset()
