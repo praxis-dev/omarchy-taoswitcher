@@ -23,21 +23,32 @@ personal details out of code, tests and commits.
 
 ## Facts found the hard way
 
-- `input.keyboard.key` gives `(xkb keycode, 0, state)`. With fcitx5 holding
-  the keyboard every key arrives twice (the key, then fcitx passing it on),
-  and a held key repeats as release and press pairs. The engine drops a press
-  of a key that is already down.
+- `input.keyboard.key` gives `(xkb keycode, time in ms, state)`. A real key
+  has its time; a key typed by `wtype` has time 0, also when fcitx5 passes it
+  on. With fcitx5 holding the keyboard every key arrives twice (the key, then
+  fcitx passing it on, same time), and the second can come after the key went
+  up or after a fix ended. The engine drops time 0 and the second event of a
+  (key, time, state); nothing else tells the typist's keys from the rest.
+  A held key repeats as release and press pairs.
+- Lua cannot cancel a key event (Hyprland 0.57): the typist's keys cannot be
+  held back while a fix is typed.
+- The app's layout comes from the real keyboard: Hyprland hands its keymap
+  and layout to fcitx5 whenever the typing keyboard changes, fcitx5 passes
+  both to its own keyboard, a new one on every focus of a text field. With
+  `WAYLAND_DEBUG=1 foot` as the focused window its stderr shows the keymap and
+  layout (`wl_keyboard.modifiers`, last number) the app is given.
 - `hl.dsp.send_key_state` types in layout 0 whatever layout is on, and after
   `wtype` ran it types by `wtype`'s keymap. It cannot retype a word; `wtype`
   does that. It is also no way to simulate typing in a test.
 - `wtype`'s own keys come through the listener with small keycodes (9, 10,
   ...) that mean Escape, 1, 2 on a real keyboard. The engine is deaf
-  (`busy`) from `act` until `done`.
+  (`busy`) from `act` until `done` when it is given no event times (tests).
 - A fix takes about 80 ms and the typist does not wait: a key was pressed
   during about half of the fixes. Each such key puts one character somewhere
   among the fix's own, so afterwards the text ends in the fix's length plus
   one per key. The engine keeps those keys (codes from 24 up, `during`) and
-  types the fix again with them at its end (`done`), up to three times.
+  types the fix again with them at its end (`done`), up to six times; giving
+  up is noted as `lost` in the monitoring record.
 - Hyprland's Lua has no layout-change and no mouse event. The layout is read
   from `hl.get_devices()` on each key; a pointer that moved since the last key
   stands for a click.

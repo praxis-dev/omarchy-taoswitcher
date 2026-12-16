@@ -157,12 +157,16 @@ function T.refresh(moved)
   end
 end
 
-function T.key(code, state)
+-- A session that loaded an older taoswitcher.lua still has its listener,
+-- which calls T.key without the time: that one is left with nothing to do.
+function T.key() end
+
+function T.press(code, time, state)
   local engine = T.engine
   if not engine then
     return
   end
-  if engine:key(code, state) then
+  if engine:key(code, state, time) then
     -- A key held until it repeats types letters no event tells about.
     local presses = engine.presses
     hl.timer(function()
@@ -206,11 +210,14 @@ function T.start(options)
   T.engine.enabled = false
   T.refresh()
 
+  -- The functions are looked up on each event, so loading this file again
+  -- replaces them without adding a second listener.
+  if not T.hears then
+    T.hears = true
+    hl.on("input.keyboard.key", function(code, time, state) taoswitcher.press(code, time, state) end)
+  end
   if not T.listening then
     T.listening = true
-    -- The functions are looked up on each event, so loading this file again
-    -- replaces them without adding a second listener.
-    hl.on("input.keyboard.key", function(code, _, state) taoswitcher.key(code, state) end)
     hl.on("window.active", function() taoswitcher.refresh(true) end)
     for _, event in ipairs({ "layer.opened", "layer.closed" }) do
       hl.on(event, function() taoswitcher.refresh(false) end)

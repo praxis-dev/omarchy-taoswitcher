@@ -77,3 +77,6 @@ if done:
   print("\nFixes timed: %d, typical %d ms, slowest %d ms; a key was pressed during %d of them"
         % (len(done), times[len(times) // 2], times[-1], len(hit)))
 
+lost = [event for event in events if event["event"] == "lost"]
+if lost:
+  print("Given up after keys kept landing in a fix: %d" % len(lost))

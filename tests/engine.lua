@@ -232,6 +232,32 @@ do
   check("a later one takes it back", b.type("<bs>", 1), "2:3:тес | 1:2:nt")
 end
 
+-- With the events' own clock: a key typed by a program (time 0) is nobody's,
+-- and the input method's second copy of a key, same time, is dropped even
+-- when it comes after the key went up or after the fix ended.
+do
+  local b = bench("us,ru", 1)
+  b.auto = false
+  local e, clock = b.engine, 1000
+  local function real(code, late)
+    clock = clock + 10
+    e:key(code, 1, clock) e:key(code, 1, clock)
+    e:key(code, 0, clock + 5)
+    if not late then e:key(code, 0, clock + 5) end
+    return clock + 5
+  end
+  real(57) real(28) real(54)          -- ntc, in layout 1
+  check("timed: a fix is asked for", b, "2:3:тес")
+  e:key(9, 1, 0) e:key(9, 0, 0) e:key(22, 1, 0) e:key(22, 0, 0)   -- the fix's own keys
+  local late = real(57, true)         -- n, pressed while the fix is typed
+  e:done(80)
+  e:key(57, 0, late)                  -- its second copy, after the fix ended
+  check("timed: the key is typed again once", b, "2:3:тес | 2:4:тест")
+  e:key(22, 1, 0) e:key(22, 0, 0)     -- the repair's Backspace, passed on late
+  e:done(80)
+  check("timed: a program's Backspace takes nothing back", b, "2:3:тес | 2:4:тест")
+end
+
 -- The input method passes every key on, so each arrives twice.
 do
   local b = bench("us,ru", 1)

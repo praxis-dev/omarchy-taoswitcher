@@ -199,6 +199,7 @@ function Engine.new(options)
 
   self.down, self.held = {}, {}
   self.presses = 0
+  self.seen = {}
   self.enabled = true
   self.busy = false
   self.group = nil
@@ -406,7 +407,7 @@ end
 -- A key of the typist while a fix is being typed.
 function Engine:during(code, state, modifier)
   local extra = self.extra
-  if code < 24 or not extra or extra.off then
+  if not extra or (not self.timed and (code < 24 or extra.off)) then
     return
   end
   if state == 0 then
@@ -594,8 +595,29 @@ for sign in ("_@/\\=#$%&*+<>~^|:-"):gmatch(".") do
 end
 
 -- Every key event: code as XKB counts keys, state 0 for a key going up.
--- Returns true when a key press was taken as typing.
-function Engine:key(code, state)
+-- time is the event's own clock in milliseconds, when the caller has one: a
+-- key typed by a program carries 0, and an input method passes each key on
+-- as a second event with the same time, so with it the typist's keys are
+-- told apart exactly. Returns true when a key press was taken as typing.
+function Engine:key(code, state, time)
+  if time then
+    self.timed = true
+    if time == 0 then
+      return false
+    end
+    local id = time * 2048 + code * 2 + state
+    local seen = self.seen
+    for i = 1, #seen do
+      if seen[i] == id then
+        table.remove(seen, i)
+        return false
+      end
+    end
+    seen[#seen + 1] = id
+    if #seen > 24 then
+      table.remove(seen, 1)
+    end
+  end
   local modifier = self.km.modifiers[code]
   if state == 0 then
     if self.busy then
@@ -616,7 +638,7 @@ function Engine:key(code, state)
     end
     return false
   end
-  if self.settling and self.km.special[code] == "backspace" then
+  if self.settling and not time and self.km.special[code] == "backspace" then
     -- Just after a fix: its own erasing, passed on late by the input method,
     -- and not the typist taking the fix back.
     return false
@@ -780,7 +802,9 @@ function Engine:done(ms)
   local letters, more = true, {}
   for _, key in ipairs(extra) do
     local one = self.km.special[key[1]] == "space" and { text = " ", count = 1 } or self:view({ key }, sent.layout)
-    if extra.bad or self.rounds >= 3 or not one or one.count ~= 1 then
+    if extra.bad or self.rounds >= 6 or not one or one.count ~= 1 then
+      -- Given up: what is on the screen is not what was typed.
+      self:tell("lost", { keys = #extra, count = self.rounds })
       self:reset()
       return
     end
