@@ -52,7 +52,10 @@ function T.act(action)
   for _, device in ipairs(keyboards()) do
     local name = device.name
     local typed_on = name:find("keyboard", 1, true) and not name:find("virtual", 1, true)
-    table.insert(typed_on and last or first, quote(name))
+    -- Already on the layout (a fix typed again): the switch would change
+    -- nothing and tell nobody, so the helper is asked to step off and back.
+    local there = typed_on and (device.active_layout_index or 0) == action.layout - 1
+    table.insert(typed_on and last or first, quote((there and "!" or "") .. name))
   end
   table.move(first, 1, #first, #parts + 1, parts)
   table.move(last, 1, #last, #parts + 1, parts)

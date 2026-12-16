@@ -5,6 +5,7 @@
 #
 # Erases <backspaces> characters and types <text>, switches the named
 # keyboards to the layout (counted from 0), then tells taoswitcher it is done.
+# A keyboard named with a leading "!" is on that layout already.
 # Does nothing while the session is locked.
 serial=$1 index=$2 count=$3 text=$4
 shift 4
@@ -36,6 +37,13 @@ fi
 # starts that one in its first layout. So the change has to come after wtype.
 batch=""
 for keyboard in "$@"; do
+  if [[ $keyboard == '!'* ]]; then
+    # The typing keyboard is on this layout already. After wtype the app has
+    # a fresh keymap and is in its first layout until it is told otherwise,
+    # and it is told only when the layout changes: off it and back on.
+    keyboard=${keyboard#!}
+    batch+="${batch:+ ; }switchxkblayout $keyboard $((index == 0 ? 1 : 0))"
+  fi
   batch+="${batch:+ ; }switchxkblayout $keyboard $index"
 done
 [[ -n $batch ]] && hyprctl --batch "$batch" >/dev/null 2>&1

@@ -37,6 +37,12 @@ personal details out of code, tests and commits.
   both to its own keyboard, a new one on every focus of a text field. With
   `WAYLAND_DEBUG=1 foot` as the focused window its stderr shows the keymap and
   layout (`wl_keyboard.modifiers`, last number) the app is given.
+- After `wtype` the app holds `wtype`'s keymap and is in its first layout.
+  It gets the real keymap and layout back when the typing keyboard's layout
+  changes; a switch to the layout that keyboard is on already changes nothing
+  and tells nobody, and the app (seen in Telegram) then takes the next letters
+  in the first layout while the bar shows the other. So a fix typed again
+  steps the keyboard off the layout and back (`!name` to `taoswitcher-fix`).
 - `hl.dsp.send_key_state` types in layout 0 whatever layout is on, and after
   `wtype` ran it types by `wtype`'s keymap. It cannot retype a word; `wtype`
   does that. It is also no way to simulate typing in a test.
