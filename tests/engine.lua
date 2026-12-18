@@ -295,6 +295,32 @@ do
   end
 end
 
+-- The monitoring is told of a fix repaired by hand: text erased soon after
+-- the fix, with the fix and what was typed in its place.
+do
+  local b = bench("us,ru", 1)
+  local told = {}
+  b.engine.note = function(event, data)
+    if event == "erased" or event == "after" then
+      told[#told + 1] = event .. ":" .. tostring(data.fix or data.word) .. ":" .. tostring(data.gap or "")
+    end
+  end
+  local clock = 1000
+  local key = b.engine.key
+  b.engine.key = function(self, code, state)
+    clock = clock + 10
+    return key(self, code, state, clock)
+  end
+  b.type("ghbdtn ", 1)
+  b.type("<bs><bs>ты ", 2)
+  count = count + 1
+  local got = table.concat(told, " ")
+  if not got:match("^erased:прив:%d+ after:ты:$") then
+    failed = failed + 1
+    print("FAIL a repair is noted\n  got:  " .. got)
+  end
+end
+
 -- A layout with no language model is never switched to or from.
 check("no model, no fix", bench("us,by", 2).type("hello ", 1), "")
 

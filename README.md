@@ -47,16 +47,31 @@ In the bar's widget settings, or with `omarchy bar set praxis-dev.taoswitcher <k
 | `enabled` | `true` | The switch |
 | `instant` | `true` | Fix a word while it is typed; `false`: only when it is finished |
 | `exclude` | `"keepassxc"` | Apps left alone: parts of window classes, comma separated |
-| `monitor` | `false` | Keep a record for `tools/report`, see below |
+| `monitor` | `false` | Keep a record of fixes and misses, with their text, for `tools/report`, see below |
 
 ### Monitoring
 
-With `monitor` on, taoswitcher writes what it does to
-`~/.local/state/taoswitcher/monitor.jsonl` (readable by you alone): each word
-as a count with its app, each fix and each fix taken back with the text, and
-each miss, a word you erased and typed again after switching the layout by
-hand, with what was typed. `tools/report [hours]` sums it up per app. Turn it
-off again when you have what you need; the file is yours to delete.
+With `monitor` on, taoswitcher keeps a record of what it does in
+`~/.local/state/taoswitcher/monitor.jsonl` (readable by you alone):
+
+- words, as counts per app and nothing else;
+- each fix and each fix taken back, with the text;
+- each fix typed again because a key was pressed while it was typed, and how
+  long the fix took;
+- each fix repaired by hand: text erased within 15 seconds of a fix, with the
+  fix and the word typed in its place;
+- each miss, a word you erased and typed again after switching the layout by
+  hand, with what was typed;
+- with all of these except the counts, the window's class and the first 60
+  characters of its title, to tell one web page or chat from another;
+- at each start, the version of taoswitcher, so the record of one version can
+  be compared with the next.
+
+It is made to stay on: an ordinary word costs no write to the disk, the
+record starts again by itself with the bar, and once it has grown past 1 MB
+it is packed away next to itself as `monitor-<date>.jsonl.gz`, of which the
+newest 24 are kept. `tools/report [hours] [app]` sums it all up per app and
+per version. The files are yours to delete.
 
 ## What it leaves alone
 

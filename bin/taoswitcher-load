@@ -4,7 +4,9 @@
 #   taoswitcher-load [--off] [--no-instant] [--monitor] [--exclude <class,class,...>]
 #
 # --monitor writes what taoswitcher does, fixes with their text, to
-# ~/.local/state/taoswitcher/monitor.jsonl, for tools/report.
+# ~/.local/state/taoswitcher/monitor.jsonl, for tools/report. It can stay on:
+# a record that has grown past 1 MB is packed away next to it as
+# monitor-<date>.jsonl.gz, and the oldest of more than 24 such files is deleted.
 #
 # Reads the keyboard's layouts from Hyprland, has bin/taoswitcher-keymap work
 # out what each key types in each of them (kept in ~/.cache/taoswitcher), and
@@ -13,7 +15,7 @@
 set -euo pipefail
 here=$(dirname "$(dirname "$(readlink -f "$0")")")
 
-enabled=true instant=true exclude="" monitor=""
+enabled=true instant=true exclude="" monitor="" version=""
 while (($#)); do
   case $1 in
   --off) enabled=false ;;
@@ -21,8 +23,20 @@ while (($#)); do
   --monitor)
     monitor=${XDG_STATE_HOME:-$HOME/.local/state}/taoswitcher/monitor.jsonl
     mkdir -p "$(dirname "$monitor")"
-    touch "$monitor"
-    chmod 600 "$monitor"
+    (
+      umask 077
+      touch "$monitor"
+      chmod 600 "$monitor"
+      if (($(stat -c %s "$monitor") > 1048576)); then
+        packed=${monitor%.jsonl}-$(date +%Y%m%d-%H%M%S).jsonl
+        mv "$monitor" "$packed" && gzip "$packed"
+        touch "$monitor"
+        ls -1 "${monitor%.jsonl}"-*.jsonl.gz 2>/dev/null | head -n -24 | xargs -r rm -f --
+      fi
+    ) || true
+    # Which taoswitcher wrote the record: the commit, or the released version.
+    version=$(git -C "$here" describe --always --dirty 2>/dev/null) \
+      || version=$(jq -r '.version // ""' "$here/manifest.json" 2>/dev/null) || version=""
     ;;
   --exclude) exclude=${2:-}; shift ;;
   esac
@@ -54,10 +68,10 @@ fi
 
 # JSON strings are Lua strings too.
 options=$(jq -n --arg dir "$here" --arg keymap "$keymap" --arg layouts "${names[0]}" \
-  --arg exceptions "$data/exceptions" --arg monitor "$monitor" --arg exclude "$exclude" --argjson enabled "$enabled" --argjson instant "$instant" '
+  --arg exceptions "$data/exceptions" --arg monitor "$monitor" --arg version "$version" --arg exclude "$exclude" --argjson enabled "$enabled" --argjson instant "$instant" '
   "{ dir = \($dir | tojson), keymap = \($keymap | tojson), layouts = \($layouts | tojson), "
   + "exceptions = \($exceptions | tojson), "
-  + (if $monitor != "" then "monitor = \($monitor | tojson), " else "" end) + "enabled = \($enabled), instant = \($instant), exclude = { "
+  + (if $monitor != "" then "monitor = \($monitor | tojson), version = \($version | tojson), " else "" end) + "enabled = \($enabled), instant = \($instant), exclude = { "
   + ([$exclude | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != "") | tojson] | join(", ")) + " } }"' -r)
 
 answer=$(hyprctl eval "dofile($(jq -rn --arg path "$here/taoswitcher.lua" '$path | tojson')).start($options)")

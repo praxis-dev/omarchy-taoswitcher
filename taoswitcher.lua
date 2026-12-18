@@ -6,7 +6,8 @@
 -- It hands each key to engine.lua, which decides. For a fix it starts
 -- bin/taoswitcher-fix, which switches the layout and types the word again.
 -- Typed text is kept in memory for the word being typed and no longer; the
--- one thing written to disk is a word whose fix the user took back.
+-- one thing written to disk is a word whose fix the user took back, unless
+-- the monitoring is on.
 
 local T = taoswitcher or {}
 taoswitcher = T
@@ -97,7 +98,11 @@ function T.done(serial, ms)
 end
 
 -- The monitoring, when it is on: one JSON line per event in T.monitor, with
--- the time and the app. Fixes and misses are written with their text.
+-- the time, the key clock in milliseconds ("at", to put events in order
+-- within a second) and the app. Fixes, misses and what was typed in place of
+-- a fix are written with their text and the window's title. Words are only
+-- counted: the counts are kept here and written as one line per run of words
+-- in one app, so an ordinary word costs no write.
 local function json(value)
   if type(value) == "string" then
     return '"' .. value:gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"'
@@ -105,14 +110,57 @@ local function json(value)
   return tostring(value)
 end
 
-function T.note(event, data)
+local function write(parts)
   local file = T.monitor and io.open(T.monitor, "a")
-  if not file then
+  if file then
+    file:write("{", table.concat(parts, ","), "}\n")
+    file:close()
+  end
+end
+
+-- Write the words counted so far. Also called by tools/report.
+function T.flush()
+  local words = T.words
+  T.words = nil
+  if words and words.count > 0 then
+    write({ '"time":' .. os.time(), '"event":"words"', '"app":' .. json(words.app),
+      '"count":' .. words.count, '"fixed":' .. words.fixed, '"letters":' .. words.letters })
+  end
+end
+
+local noted = { "from", "to", "old", "new", "how", "erased", "typed", "meant", "word", "letters", "fixed", "count",
+  "after_fix", "ms", "keys", "round", "gap", "fix", "version", "instant" }
+
+function T.note(event, data)
+  if not T.monitor then
     return
   end
   local window = hl.get_active_window()
-  local parts = { '"time":' .. os.time(), '"event":' .. json(event), '"app":' .. json(window and tostring(window.class or "") or "") }
-  for _, name in ipairs({ "from", "to", "old", "new", "how", "erased", "typed", "meant", "word", "letters", "fixed", "count", "after_fix", "ms", "keys" }) do
+  local app = window and tostring(window.class or "") or ""
+  if event == "word" then
+    local words = T.words
+    if not words or words.app ~= app or words.count >= 200 then
+      T.flush()
+      words = { app = app, count = 0, fixed = 0, letters = 0 }
+      T.words = words
+    end
+    words.count = words.count + 1
+    words.fixed = words.fixed + (data.fixed and 1 or 0)
+    words.letters = words.letters + (data.letters or 0)
+    return
+  end
+  T.flush()
+  local parts = { '"time":' .. os.time(), '"at":' .. (T.clock or 0), '"event":' .. json(event), '"app":' .. json(app) }
+  if event ~= "done" and event ~= "start" then
+    -- Which page of a browser, which chat: cut short, and cut on a whole character.
+    local title = window and tostring(window.title or "") or ""
+    local cut = utf8.offset(title, 61)
+    if cut then
+      title = title:sub(1, cut - 1)
+    end
+    parts[#parts + 1] = '"title":' .. json(title)
+  end
+  for _, name in ipairs(noted) do
     if data[name] ~= nil then
       local value = data[name]
       if (name == "from" or name == "to") and T.engine then
@@ -121,8 +169,7 @@ function T.note(event, data)
       parts[#parts + 1] = json(name) .. ":" .. json(value)
     end
   end
-  file:write("{", table.concat(parts, ","), "}\n")
-  file:close()
+  write(parts)
 end
 
 -- A word whose fix was taken back with Backspace is never fixed again.
@@ -171,6 +218,9 @@ function T.refresh(moved)
   local address = window and tostring(window.address) or ""
   local other = moved and address ~= T.window
   T.window = address
+  if other then
+    T.flush()
+  end
   if on ~= T.engine.enabled then
     T.engine:set_enabled(on)
   elseif other then
@@ -187,6 +237,9 @@ function T.press(code, time, state)
   if not engine then
     return
   end
+  if time ~= 0 then
+    T.clock = time
+  end
   if engine:key(code, state, time) then
     -- A key held until it repeats types letters no event tells about.
     local presses = engine.presses
@@ -200,12 +253,17 @@ function T.press(code, time, state)
 end
 
 -- options: dir, keymap (file), layouts ("us,ru"), exceptions (file),
--- enabled, instant, exclude (list of window class fragments), monitor (file)
+-- enabled, instant, exclude (list of window class fragments), monitor (file),
+-- version (told to the monitoring, to tell the records of two versions apart)
 function T.start(options)
   local Engine = dofile(options.dir .. "/engine.lua")
   local keymap = dofile(options.keymap)
   T.dir, T.layouts, T.exceptions = options.dir, options.layouts, options.exceptions
   T.on = options.enabled ~= false
+  -- Words counted by the taoswitcher that was loaded before go to its file.
+  if T.flush then
+    T.flush()
+  end
   T.monitor = options.monitor
   T.exclude = {}
   for _, name in ipairs(options.exclude or {}) do
@@ -230,6 +288,7 @@ function T.start(options)
   })
   T.engine.enabled = false
   T.refresh()
+  T.note("start", { version = options.version or "", instant = options.instant ~= false })
 
   -- The functions are looked up on each event, so loading this file again
   -- replaces them without adding a second listener.

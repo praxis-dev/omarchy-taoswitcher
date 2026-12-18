@@ -20,6 +20,10 @@ personal details out of code, tests and commits.
 - `models/<language>.lua`: built by `tools/build-models`; never edited by hand
 - `tools/evaluate`: hit and mistake rates on word lists; run it before and
   after any change to the judging in `engine.lua`
+- `tools/report [hours] [app]`: sums up the monitoring record per app and per
+  version; where an improvement cycle starts. The record is written by
+  `T.note` in `taoswitcher.lua` (words counted in memory, one line per other
+  event) and packed away by `bin/taoswitcher-load` once past 1 MB
 
 ## Facts found the hard way
 
@@ -81,6 +85,7 @@ personal details out of code, tests and commits.
 
 ```bash
 tests/run.sh
+tools/report 168          # the last week of the monitoring record
 tools/evaluate us,ru 2 1 && tools/evaluate us,ru 1 1
 omarchy-shell praxis-dev.taoswitcher state
 hyprctl repl "return taoswitcher.status()"

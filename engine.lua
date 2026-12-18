@@ -27,6 +27,9 @@ Engine.defaults = {
   -- layout when they are this common there ("z" before a Russian word: "я").
   carry_rank = 500,
   carry_words = 3,
+  -- For the monitoring only: erasing that starts within this many
+  -- milliseconds of a fix is recorded as a repair of that fix.
+  repair_ms = 15000,
   -- How common every three-letter sequence of the word must be in the other
   -- layout's language (1 rare .. 9 very common), and how rare the rarest one
   -- must be in the language of the layout that is on (0 is never seen).
@@ -217,6 +220,7 @@ function Engine:reset()
   self.fixed = nil     -- the fix just made, which Backspace takes back
   self.last = nil      -- the word just finished, for the convert key
   self.undone = false  -- a fix of this word was taken back
+  self.watch = nil     -- the next word is typed in place of text erased after a fix
   self.shifts = 0
 end
 
@@ -485,6 +489,8 @@ function Engine:fix(target, term, keys, with_carry)
   self.locked = true
   self:tell("fix", { from = g, to = target, old = old_text, new = new_text,
     how = self.manual and "by hand" or (term and "at the end" or "while typing") })
+  -- For the monitoring: what is erased soon after is read against this fix.
+  self.recent = { text = new_text, at = self.now }
   self:send({ layout = target, backspaces = count, text = new_text })
   return true
 end
@@ -568,6 +574,11 @@ function Engine:finish(term)
   local short = #keys > 0 and #keys <= 2 and not self.locked
   if #keys > 0 then
     self:tell("word", { letters = #keys, fixed = (target or self.locked) and true or false })
+    if self.watch then
+      -- What the typist put in place of the text erased after a fix.
+      self.watch = nil
+      self:tell("after", { word = self:text(keys, g), to = g })
+    end
     self.erasing.last = not target and not self.locked and { keys = keys, group = g } or nil
   end
   if target and term.kind == "enter" then
@@ -623,6 +634,7 @@ function Engine:key(code, state, time)
     if #seen > 24 then
       table.remove(seen, 1)
     end
+    self.now = time
   end
   local modifier = self.km.modifiers[code]
   if state == 0 then
@@ -705,6 +717,12 @@ function Engine:key(code, state, time)
       erasing.subject = #self.tok > 0 and { keys = table.move(self.tok, 1, #self.tok, 1, {}), group = self.group }
         or erasing.last
       erasing.after_fix = fixed and true or self.locked
+      -- Erasing that starts soon after a fix most likely repairs what the
+      -- fix left on the screen: the monitoring is told how soon, and which.
+      local recent = self.recent
+      local gap = recent and recent.at and self.now and self.now - recent.at
+      erasing.gap = gap and gap >= 0 and gap <= self.cfg.repair_ms and gap or nil
+      erasing.fix = erasing.gap and recent.text or nil
     end
     erasing.run = erasing.run + 1
     if fixed then
@@ -723,9 +741,13 @@ function Engine:key(code, state, time)
     self:tell("switch", { from = self.group, to = g, erased = erasing.run,
       typed = subject and self:text(subject.keys, subject.group) or "",
       meant = subject and self:text(subject.keys, g) or "",
-      word = self:text(self.tok, self.group) })
-  elseif erasing.run >= 3 then
-    self:tell("erased", { count = erasing.run, after_fix = erasing.after_fix and true or false })
+      word = self:text(self.tok, self.group), gap = erasing.gap, fix = erasing.fix })
+  elseif erasing.run >= 3 or (erasing.run > 0 and erasing.gap) then
+    self:tell("erased", { count = erasing.run, after_fix = erasing.after_fix and true or false,
+      gap = erasing.gap, fix = erasing.fix })
+  end
+  if erasing.run > 0 and erasing.gap then
+    self.watch = true
   end
   erasing.run = 0
   if g ~= self.group then
@@ -800,7 +822,7 @@ end
 function Engine:done(ms)
   local extra, sent = self.extra or {}, self.sent
   self.extra, self.sent = nil, nil
-  self:tell("done", { ms = ms, keys = #extra + (extra.bad and 1 or 0) })
+  self:tell("done", { ms = ms, keys = #extra + (extra.bad and 1 or 0), round = self.rounds })
   self.busy = false
   self.down, self.held = {}, {}
   self.where = self.pointer()

@@ -1,82 +1,161 @@
 #!/usr/bin/python3
-"""Sums up the monitoring record (~/.local/state/taoswitcher/monitor.jsonl).
+"""Sums up the monitoring record (~/.local/state/taoswitcher/monitor.jsonl
+and the monitor-<date>.jsonl.gz files packed away next to it).
 
-    tools/report [hours]      # the last so many hours; everything when left out
+    tools/report [hours] [app]
 
-Per app: words typed, fixes, fixes taken back, and misses. A miss is a word
-that was erased with Backspace and followed by a layout switch made by hand:
-what taoswitcher should have fixed and did not.
+hours: the last so many hours; 0 or left out: everything. app: only the apps
+whose window class contains this text ("telegram", "whatsapp", "chrom").
+
+Per app: words typed, fixes, fixes typed again because a key was pressed
+meanwhile, fixes taken back, fixes repaired by hand (text erased within 15
+seconds of a fix), fixes given up, and misses. A miss is a word that was
+erased with Backspace and followed by a layout switch made by hand: what
+taoswitcher should have fixed and did not. The same sums follow per version
+of taoswitcher, to compare before and after a change.
 """
 import collections
+import gzip
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import time
 
-path = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")) / "taoswitcher/monitor.jsonl"
-since = time.time() - float(sys.argv[1]) * 3600 if len(sys.argv) > 1 else 0
+folder = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")) / "taoswitcher"
+hours = float(sys.argv[1]) if len(sys.argv) > 1 else 0
+only = sys.argv[2].lower() if len(sys.argv) > 2 else ""
+since = time.time() - hours * 3600 if hours > 0 else 0
+
+# The words counted and not yet written.
+try:
+  subprocess.run(["hyprctl", "eval", "if taoswitcher and taoswitcher.flush then taoswitcher.flush() end"],
+                 capture_output=True, timeout=5)
+except (OSError, subprocess.SubprocessError):
+  pass
+
 events = []
-for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
-  try:
-    event = json.loads(line)
-  except ValueError:
+for path in sorted(folder.glob("monitor-*.jsonl.gz")) + [folder / "monitor.jsonl"]:
+  if not path.exists() or path.stat().st_mtime < since:
     continue
-  if event.get("time", 0) >= since:
-    events.append(event)
+  opener = gzip.open if path.suffix == ".gz" else open
+  with opener(path, "rt", encoding="utf-8", errors="replace") as lines:
+    for line in lines:
+      try:
+        event = json.loads(line)
+      except ValueError:
+        continue
+      if isinstance(event, dict) and "event" in event and event.get("time", 0) >= since:
+        events.append(event)
 if not events:
   sys.exit("No record yet. Turn monitoring on: omarchy bar set praxis-dev.taoswitcher monitor true --json")
 
+COLUMNS = ["words", "fixes", "again", "back", "repaired", "lost", "missed"]
 apps = collections.defaultdict(collections.Counter)
-undone, missed, switched, corrected = [], [], 0, 0
+versions = collections.OrderedDict()
+version = "(earlier)"
+how = collections.Counter()
+undone, missed, repairs, switched = [], [], [], 0
+times, hit = [], 0
+repair, previous = None, ""
+
 for event in events:
-  app, kind = event.get("app") or "(none)", event["event"]
+  kind = event["event"]
+  if kind == "start":
+    version = event.get("version") or "?"
+    counts = versions.setdefault(version, collections.Counter())
+    counts["since"] = counts["since"] or event.get("time", 0)
+    continue
+  app = event.get("app") or "(none)"
+  if only and only not in app.lower():
+    continue
+  title = event.get("title", "")
+  counts = collections.Counter()
   if kind == "word":
-    apps[app]["words"] += 1
+    counts["words"] = 1
+  elif kind == "words":
+    counts["words"] = event.get("count", 0)
   elif kind == "fix":
-    apps[app]["fixes by hand" if event.get("how") == "by hand" else "fixes"] += 1
-    apps[app][event.get("how", "")] += 1
+    counts["fixes"] = 1
+    how[event.get("how", "")] += 1
   elif kind == "undo":
-    apps[app]["taken back"] += 1
-    undone.append((app, event["old"], event["new"]))
-  elif kind == "switch":
-    switched += 1
-    if event.get("erased", 0) > 0 and event.get("typed"):
-      apps[app]["missed"] += 1
-      missed.append((app, event["typed"], event["meant"], event["erased"]))
-  elif kind == "erased" and event.get("after_fix"):
-    apps[app]["erased after a fix"] += 1
-    corrected += 1
+    counts["back"] = 1
+    undone.append((app, title, event.get("old", ""), event.get("new", "")))
+  elif kind == "done":
+    times.append(event.get("ms") or 0)
+    if event.get("keys", 0) > 0:
+      hit += 1
+      # Counted once per fix: at its first typing. Older records have no
+      # round: there the first is the one right after the fix.
+      counts["again"] = 1 if event.get("round", 0 if previous in ("fix", "undo") else 1) == 0 else 0
+  elif kind == "lost":
+    counts["lost"] = 1
+  elif kind in ("switch", "erased"):
+    if kind == "switch":
+      switched += 1
+      if event.get("erased", 0) > 0 and event.get("typed"):
+        counts["missed"] = 1
+        missed.append((app, title, event["typed"], event.get("meant", ""), event["erased"]))
+    # Before the gap was recorded, "after_fix" was all there was.
+    count = event.get("erased" if kind == "switch" else "count", 0)
+    if count > 0 and ("gap" in event or (kind == "erased" and event.get("after_fix") and "at" not in event)):
+      counts["repaired"] = 1
+      repair = {"app": app, "title": title, "fix": event.get("fix", ""), "count": count,
+                "gap": event.get("gap"), "next": ""}
+      repairs.append(repair)
+  elif kind == "after":
+    if repair and repair["app"] == app and not repair["next"]:
+      repair["next"] = event.get("word", "")
+  previous = kind
+  apps[app].update(counts)
+  versions.setdefault(version, collections.Counter()).update(counts)
+
+
+def row(name, counts):
+  return "%-34s" % name[:34] + "".join("%9d" % counts[column] for column in COLUMNS)
+
+
+def place(app, title):
+  return ("%s  %s" % (app[:28], title[:36])).strip()
+
 
 span = (events[-1]["time"] - events[0]["time"]) / 3600
 total = collections.Counter()
 for counts in apps.values():
   total.update(counts)
-print("%.1f hours, %d words, %d fixes (%d while typing, %d at the end, %d after Enter), %d by hand" % (
-  span, total["words"], total["fixes"], total["while typing"], total["at the end"], total["after Enter"], total["fixes by hand"]))
-print("%d taken back, %d erased after a fix, %d missed, %d layout switches by hand" % (
-  total["taken back"], corrected, total["missed"], switched))
+print("%.1f hours, %d words, %d fixes (%d while typing, %d at the end, %d after Enter, %d by hand)" % (
+  span, total["words"], total["fixes"], how["while typing"], how["at the end"], how["after Enter"], how["by hand"]))
+print("%d typed again, %d taken back, %d repaired by hand, %d given up, %d missed, %d layout switches by hand" % (
+  total["again"], total["back"], total["repaired"], total["lost"], total["missed"], switched))
 print()
-print("%-34s %6s %6s %6s %6s %6s" % ("app", "words", "fixes", "back", "erased", "missed"))
+header = "%-34s" + "%9s" * len(COLUMNS)
+print(header % tuple(["app"] + COLUMNS))
 for app, counts in sorted(apps.items(), key=lambda item: -item[1]["words"]):
-  print("%-34s %6d %6d %6d %6d %6d" % (app[:34], counts["words"], counts["fixes"] + counts["fixes by hand"],
-                                       counts["taken back"], counts["erased after a fix"], counts["missed"]))
+  if any(counts[column] for column in COLUMNS):
+    print(row(app, counts))
+if len(versions) > 1 or (versions and not only):
+  print()
+  print(header % tuple(["version"] + COLUMNS))
+  for name, counts in versions.items():
+    day = time.strftime(" %m-%d", time.localtime(counts["since"])) if counts["since"] else ""
+    print(row(name[:28] + day, counts))
+
 if undone:
   print("\nTaken back (typed -> fix):")
-  for app, old, new in undone[-30:]:
-    print("  %-24s %r -> %r" % (app[:24], old, new))
+  for app, title, old, new in undone[-30:]:
+    print("  %r -> %r   %s" % (old, new, place(app, title)))
+if repairs:
+  print("\nRepaired by hand (the fix, characters erased, seconds after the fix, typed instead):")
+  for item in repairs[-40:]:
+    gap = "%.1f" % (item["gap"] / 1000) if item["gap"] is not None else "?"
+    print("  %r  %d  %s  %r   %s" % (item["fix"], item["count"], gap, item["next"], place(item["app"], item["title"])))
 if missed:
   print("\nMissed (typed, meant, characters erased):")
-  for app, typed, meant, erased in missed[-30:]:
-    print("  %-24s %r  %r  %d" % (app[:24], typed, meant, erased))
+  for app, title, typed, meant, erased in missed[-30:]:
+    print("  %r  %r  %d   %s" % (typed, meant, erased, place(app, title)))
 
-done = [event for event in events if event["event"] == "done"]
-if done:
-  hit = [event for event in done if event.get("keys", 0) > 0]
-  times = sorted(event.get("ms") or 0 for event in done)
+if times:
+  times.sort()
   print("\nFixes timed: %d, typical %d ms, slowest %d ms; a key was pressed during %d of them"
-        % (len(done), times[len(times) // 2], times[-1], len(hit)))
-
-lost = [event for event in events if event["event"] == "lost"]
-if lost:
-  print("Given up after keys kept landing in a fix: %d" % len(lost))
+        % (len(times), times[len(times) // 2], times[-1], hit))
